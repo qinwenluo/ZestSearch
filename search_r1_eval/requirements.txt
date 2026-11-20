@@ -1,0 +1,7 @@
+# Standalone inference dependencies, matching the current AGS lock versions.
+# Reuse an existing compatible CUDA/vLLM environment; do not reinstall it blindly.
+# No Ray, verl, Hydra, SwanLab, actor, critic, or training dependency is imported.
+vllm==0.10.2
+transformers==4.56.2
+pyarrow==21.0.0
+requests==2.32.5

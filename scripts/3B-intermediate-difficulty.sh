@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+export EXPERIMENT_NAME="${EXPERIMENT_NAME:-ago-qwen2.5-3b-intermediate-difficulty}"
+export TEST_FREQ="${TEST_FREQ:-50}"
+export APO_PROPOSER_REWARD_TYPE="${APO_PROPOSER_REWARD_TYPE:-intermediate_difficulty}"
+export PROPOSER_ROLLOUT_GPU_MEMORY_UTILIZATION="${PROPOSER_ROLLOUT_GPU_MEMORY_UTILIZATION:-0.5}"
+export PROPOSER_ROLLOUT_MAX_NUM_BATCHED_TOKENS="${PROPOSER_ROLLOUT_MAX_NUM_BATCHED_TOKENS:-12288}"
+
+exec bash "$SCRIPT_DIR/3B.sh" "$@"

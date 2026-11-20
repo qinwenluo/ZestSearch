@@ -1,0 +1,50 @@
+{
+  "repository": "https://github.com/PeterGriffinJin/Search-R1",
+  "commit": "598e61bd1d36895726d28a8d06b3a15bed19f5d3",
+  "verified_date": "2026-10-25",
+  "license": "Apache-2.0",
+  "unmodified_files": [
+    {
+      "destination": "vendor/qa_em.py",
+      "path": "verl/utils/reward_score/qa_em.py",
+      "blob_sha": "6e0282034b0099c09ed200f78215cf239b45ec68",
+      "url": "https://github.com/PeterGriffinJin/Search-R1/blob/598e61bd1d36895726d28a8d06b3a15bed19f5d3/verl/utils/reward_score/qa_em.py",
+      "sha256": "1c9f5e2b2f868dc265b943d27d783baf6f275ca6f9ec854235fc29b0c0fde039",
+      "git_blob_sha1": "6e0282034b0099c09ed200f78215cf239b45ec68"
+    },
+    {
+      "destination": "vendor/retrieval_server.py",
+      "path": "search_r1/search/retrieval_server.py",
+      "blob_sha": "f39698980c1da3abdf715dcdd78916cf1dbdc935",
+      "url": "https://github.com/PeterGriffinJin/Search-R1/blob/598e61bd1d36895726d28a8d06b3a15bed19f5d3/search_r1/search/retrieval_server.py",
+      "sha256": "e85ab42b9032d66a35239a36e8cd73c6f3e3efde929541150fe7c5bfdb4936d9",
+      "git_blob_sha1": "f39698980c1da3abdf715dcdd78916cf1dbdc935"
+    },
+    {
+      "destination": "vendor/LICENSE.Search-R1",
+      "path": "LICENSE",
+      "blob_sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "url": "https://github.com/PeterGriffinJin/Search-R1/blob/598e61bd1d36895726d28a8d06b3a15bed19f5d3/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "git_blob_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+    }
+  ],
+  "adapted_sources": [
+    "scripts/nq_hotpotqa/evaluate.sh",
+    "search_r1/llm_agent/generation.py",
+    "search_r1/llm_agent/tensor_helper.py",
+    "scripts/data_process/qa_search_test_merge.py",
+    "verl/utils/dataset/rl_dataset.py",
+    "verl/utils/tokenizer.py",
+    "verl/trainer/main_ppo.py",
+    "verl/workers/rollout/vllm_rollout/vllm_rollout.py"
+  ],
+  "deliberate_differences": [
+    "Standalone modern vLLM instead of the legacy Ray/verl training stack.",
+    "All selected examples are evaluated by default; --drop-last reproduces dropped tail batches.",
+    "Explicit temperature=1 and top_p=0.95 reproduce the legacy search path's sampling behavior without reproducing lost metadata.",
+    "Full trajectories and full_trace_score are retained only as diagnostics; primary score uses the legacy prefix cap.",
+    "HTTP timeouts/retries and schema validation fail the run on infrastructure errors.",
+    "Actual executed searches are counted; a final disabled search request is not counted as an HTTP search."
+  ]
+}
