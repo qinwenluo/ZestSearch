@@ -14,6 +14,14 @@ ZEST-Search 从参考问题生成目标实体，依据检索证据构造训练�
 | 现有检索服务 | 设置各节点可访问的 `RETRIEVER_URL`，例如 `http://head:8013/retrieve` |
 | 本次启动检索服务 | 使用 `START_RETRIEVER=true` 并留空 `RETRIEVER_URL`，指定 `RETRIEVER_INDEX_FILE`、`RETRIEVER_CORPUS_FILE`、`RETRIEVER_MODEL_PATH`。检索器的 Python 可通过 `RETRIEVER_PYTHON` 指定 |
 
+## 准备 Retriever
+
+仓库提供在线检索服务。默认实现用 `intfloat/e5-base-v2` 编码查询，在 FAISS 索引中搜索，并通过 `POST /retrieve` 返回对应的语料段落。训练和评测入口共用启动函数，由 rank 0 启动或复用服务。[检索实现](tools/search/retrieval_server.py) · [启动和健康检查](scripts/launch_common.sh)
+
+**使用 Wikipedia 预建索引。** 按 Search-R1 的 Quick start 第 1 步下载索引分片与压缩语料，合并得到 `e5_Flat.index`，解压得到 `wiki-18.jsonl`。两者需配套使用，检索服务按索引返回的行号读取段落。将这两个文件放在本仓库的 `data/retriever/` 下即可使用默认路径，也可通过上表中的环境变量指定位置。[Search-R1 下载说明](https://github.com/PeterGriffinJin/Search-R1#quick-start)
+
+**使用自己的语料。** 按 Search-R1 的语料格式准备 JSONL，并用其建索引脚本生成 FAISS 索引。将 `RETRIEVER_INDEX_FILE`、`RETRIEVER_CORPUS_FILE` 指向这对文件，`RETRIEVER_MODEL_PATH` 指向建索引时使用的编码器。[Search-R1 语料格式](https://github.com/PeterGriffinJin/Search-R1#corpora) · [建索引脚本](https://github.com/PeterGriffinJin/Search-R1/blob/main/search_r1/search/build_index.sh)
+
 ## 单节点
 
 唯一的训练示例使用 **Qwen2.5-7B-Instruct** 生成问题，使用 **Qwen2.5-7B Base** 解题，对应模型 ID 分别为 `Qwen/Qwen2.5-7B-Instruct` 和 `Qwen/Qwen2.5-7B`。下例使用本地模型目录和已有的检索服务。每个节点的 GPU 均分给两个角色，默认每个角色使用 TP=2。每节点只有两张卡时可设 `TENSOR_MODEL_PARALLEL_SIZE=1`。
