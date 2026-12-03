@@ -54,16 +54,15 @@ def load_corpus(corpus_path: str):
     )
     return corpus
 
-def read_jsonl(file_path):
-    data = []
-    with open(file_path, "r") as f:
-        for line in f:
-            data.append(json.loads(line))
-    return data
-
 def load_docs(corpus, doc_idxs):
-    results = [corpus[int(idx)] for idx in doc_idxs]
-    return results
+    """Fetch corpus rows in retrieval order, including repeated hits."""
+    indices = [int(idx) for idx in doc_idxs]
+    if not indices:
+        return []
+    get_rows = getattr(corpus, "__getitems__", None)
+    if get_rows is not None:
+        return get_rows(indices)
+    return [corpus[idx] for idx in indices]
 
 def load_model(model_path: str, use_fp16: bool = False):
     _startup_logger.info("Loading encoder config: %s", model_path)
@@ -299,19 +298,11 @@ class DenseRetriever(BaseRetriever):
             start_idx = stop_idx
             batch_emb = self.encoder.encode(query_batch)
             batch_scores, batch_idxs = self.index.search(batch_emb, k=num)
-            batch_scores = batch_scores.tolist()
-            batch_idxs = batch_idxs.tolist()
-
-            # load_docs is not vectorized, but is a python list approach
-            flat_idxs = sum(batch_idxs, [])
-            batch_results = load_docs(self.corpus, flat_idxs)
-            # chunk them back
-            batch_results = [batch_results[i*num : (i+1)*num] for i in range(len(batch_idxs))]
-            
-            results.extend(batch_results)
-            scores.extend(batch_scores)
-            
-            del batch_emb, batch_scores, batch_idxs, query_batch, flat_idxs, batch_results
+            rows = load_docs(self.corpus, batch_idxs.reshape(-1))
+            for i in range(len(batch_idxs)):
+                results.append(rows[i * num : (i + 1) * num])
+            if return_score:
+                scores.extend(batch_scores.tolist())
             
         if return_score:
             return results, scores

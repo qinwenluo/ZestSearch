@@ -1490,10 +1490,6 @@ def check_path_basic(
     return errors
 
 
-def path_score(path: EvidencePath, edge_scores: Dict[str, float]) -> float:
-    return sum(edge_scores.get(edge.edge_id, 0.0) for edge in path.edges)
-
-
 def path_rank_key(path: EvidencePath, entity_by_id: Dict[str, EntityRef]) -> Tuple:
     strengths = [edge.relation_strength for edge in path.edges]
     bridge_entities = path.entities[:-1]
@@ -2116,9 +2112,6 @@ def build_certified_multihop_context(
 
         return [raw_results if raw_results is not None else [] for raw_results in outputs]
 
-    def retrieve_cached(query: str, topk: int):
-        return retrieve_cached_many([query], topk)[0]
-
     def adapt_cached(cache_key: Tuple[str, int], raw_results: list, timing_key: str) -> List[RetrievedDocument]:
         if shared_cache is not None and cache_key in shared_cache.adapted_documents_by_query:
             add_counter(timing_accumulator, "count/evidence_shared_adapt_cache_hit", 1)
@@ -2399,7 +2392,12 @@ def build_certified_multihop_context(
     return context
 
 
-def format_certified_context(path: EvidencePath, documents_by_source_id: Dict[str, RetrievedDocument]) -> str:
+def format_certified_context(
+    path: EvidencePath,
+    documents_by_source_id: Dict[str, RetrievedDocument],
+    *,
+    answer_only_passages: Optional[List[dict]] = None,
+) -> str:
     bridge_names = [entity.name for entity in path.entities[1:-1]]
     lines = [
         "Evidence path and source information. Use these materials as grounding for a clear, answerable question.",
@@ -2437,7 +2435,9 @@ def format_certified_context(path: EvidencePath, documents_by_source_id: Dict[st
             )
     else:
         lines.append("- No certified edge was found. Use the answer document passages below as grounding.")
-        for passage in build_answer_only_passages(path.entities[-1], documents_by_source_id):
+        if answer_only_passages is None:
+            answer_only_passages = build_answer_only_passages(path.entities[-1], documents_by_source_id)
+        for passage in answer_only_passages:
             lines.append(
                 f"- source_doc_id={passage['source_doc_id']}; Title: {passage['title']}; "
                 f"passage=\"{passage['passage']}\""
@@ -2588,13 +2588,17 @@ def serialize_certified_materials(
     path: EvidencePath,
     documents_by_source_id: Dict[str, RetrievedDocument],
     context_text: str,
+    *,
+    answer_only_passages: Optional[List[dict]] = None,
 ) -> str:
-    source_doc_ids = set(path.source_doc_ids)
-    if not source_doc_ids and not path.edges:
-        source_doc_ids = {
-            passage["source_doc_id"]
-            for passage in build_answer_only_passages(path.entities[-1], documents_by_source_id)
-        }
+    if path.edges:
+        gold_passages = build_gold_passages(path, documents_by_source_id)
+        source_doc_ids = set(path.source_doc_ids)
+    else:
+        if answer_only_passages is None:
+            answer_only_passages = build_answer_only_passages(path.entities[-1], documents_by_source_id)
+        gold_passages = answer_only_passages
+        source_doc_ids = {passage["source_doc_id"] for passage in gold_passages}
     payload = {
         "path": path_to_dict(path),
         "source_documents": {
@@ -2607,7 +2611,7 @@ def serialize_certified_materials(
             for source_doc_id, document in documents_by_source_id.items()
             if source_doc_id in source_doc_ids
         },
-        "gold_passages": build_gold_passages(path, documents_by_source_id),
+        "gold_passages": gold_passages,
     }
     return (
         f"{CERTIFIED_PATH_START}\n"
@@ -2625,8 +2629,13 @@ def build_context_from_path(
     all_edges: List[EvidenceEdge],
     candidate_paths: Optional[Iterable[EvidencePath]] = None,
 ) -> CertifiedMultihopContext:
-    context_text = format_certified_context(path, documents_by_source_id)
-    materials = serialize_certified_materials(path, documents_by_source_id, context_text)
+    answer_only_passages = None
+    if not path.edges:
+        answer_only_passages = build_answer_only_passages(path.entities[-1], documents_by_source_id)
+    context_text = format_certified_context(path, documents_by_source_id, answer_only_passages=answer_only_passages)
+    materials = serialize_certified_materials(
+        path, documents_by_source_id, context_text, answer_only_passages=answer_only_passages
+    )
     return CertifiedMultihopContext(
         path=path,
         documents=documents_by_source_id,

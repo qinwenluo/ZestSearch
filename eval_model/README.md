@@ -159,7 +159,8 @@ EVAL_4GPU_PROFILE=gpu bash eval_model/eval_4gpu_throughput.sh
 
 - `val_worker_init_timing_s`：worker 创建与模型初始化时间，不含检索服务启动、Ray 主进程启动及验证数据集构建。
 - `val_wall_timing_s`：完整验证时间，包含数据读取、生成、评分和引擎 session 的建立与释放，不含 worker 初始化。
-- `val_gen_timing_s`：所有 batch 的生成总时间，含多轮处理与检索等待。旧版只记录最后一个 batch，不能直接当作整次评测时间比较。
+- `val_gen_total_timing_s` 记录所有 batch 的生成总时间，含多轮处理和检索等待。训练中验证和独立评测都按这个口径写入日志。
+- 历史指标 `val_gen_timing_s` 在训练中记录最后一个 batch 的生成时间，在独立评测中记录所有 batch 的生成总时间。独立评测的 TSV 继续使用这个字段。
 - `val_score_timing_s`：评分与评分函数内日志写入的总时间。
 - `val_search_timing_s`：检索 HTTP 请求与响应解析的累计等待时间，是生成时间的一部分，不能重复相加。
 - `val_samples_per_s`、`val_num_samples`、`val_num_batches`：完整验证的吞吐量与实际评测规模。

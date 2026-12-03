@@ -200,18 +200,18 @@ class RewardManager():
 
         if self.num_examine == 1:
             # log validation prompts
-            log_rows = self.validation_log_decode_limit
+            log_rows = min(20, len(reward_tensor[:self.validation_log_decode_limit]))
             prompts = self.tokenizer.batch_decode(data.batch["input_ids"][:log_rows, :4096], skip_special_tokens=True)
             # log validation response
             answers = self.tokenizer.batch_decode(data.batch["responses"][:log_rows], skip_special_tokens=True)
-            rw = reward_tensor.sum(-1)
+            rw = reward_tensor[:log_rows].sum(-1)
 
             self.validate_times += 1
             os.makedirs(self.test_log_dir, exist_ok=True)
             validate_log_path = os.path.join(self.test_log_dir, "validate.txt")
             with open(validate_log_path, 'a+') as f:
                 f.write(f'{self.validate_times} Validate info: \n \n')
-                for i in range(min(20, len(answers))):
+                for i in range(log_rows):
                     f.write(f'No.{i}:\n \n')
                     f.write(f'Prompt: {prompts[i]}\n \n')
                     f.write(f'Answer: {answers[i]}\n \n')

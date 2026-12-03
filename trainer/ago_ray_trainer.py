@@ -234,11 +234,6 @@ def apply_kl_penalty(data: DataProto, kl_ctrl: core_algos.AdaptiveKLController, 
 
     return data, metrics
 
- 
-import json
-import random
-from collections import deque
-from typing import List, Union
 
 
 class QABufferManager:
@@ -426,6 +421,11 @@ class QABufferManager:
                 self.question_key_counts.pop(question_key, None)
         if sample_id is not None:
             self.sample_by_id.pop(sample_id, None)
+            # Global FIFO eviction also removes the oldest entry for this answer.
+            answer_ids = self.answer_to_ids[answer_key]
+            answer_ids.popleft()
+            if not answer_ids:
+                del self.answer_to_ids[answer_key]
         if self.answer_key_counts.get(answer_key, 0) > 0:
             self.answer_key_counts[answer_key] -= 1
             if self.answer_key_counts[answer_key] <= 0:
@@ -459,15 +459,9 @@ class QABufferManager:
 
         candidates = []
         for sample_id in reversed(ids):
-            sample = self.sample_by_id.get(sample_id)
-            if sample is None:
-                continue
-            candidates.append(sample)
+            candidates.append(self.sample_by_id[sample_id])
             if len(candidates) >= self.duplicate_max_candidates:
                 break
-
-        if len(ids) > max(1024, self.duplicate_max_candidates * 4):
-            self.answer_to_ids[answer_key] = deque(sample_id for sample_id in ids if sample_id in self.sample_by_id)
 
         return candidates
 
@@ -519,20 +513,6 @@ class QABufferManager:
         self.max_size = max(1, len(dataset_data) + max(0, self.extra_capacity))
         for sample in dataset_data:
             self._append_indexed_sample(sample, source="original")
-
-    def load_generated_data(self, data: Union[dict, list]):
-        if isinstance(data, dict) and "qa_pairs" in data:
-            new_data = data["qa_pairs"]
-        elif isinstance(data, list):
-            new_data = data
-        else:
-            raise ValueError(f"Invalid QA buffer format: {type(data)}")
-
-        if not self.update_from_generated_enabled:
-            self.qa_data.extend(new_data)
-            return
-
-        self.add_generated_questions(new_data)
 
     def add_generated_questions(self, records: List[dict]) -> Dict[str, float]:
         if not self.update_from_generated_enabled:
@@ -607,11 +587,19 @@ class QABufferManager:
             "qa_buffer/unique_answer_count": len(self.answer_key_counts),
         }
 
-    def get_samples(self) -> List:
+    def iter_sample_groups(self, count: int):
+        """Draw candidate groups from one ordered snapshot of the current buffer."""
         data = list(self.qa_data)
-        if not self.update_from_generated_enabled:
-            return random.sample(data, self.per_sample_nums)
-        return self.random.sample(data, min(self.per_sample_nums, len(data)))
+        group_size = self.per_sample_nums
+        rng = random
+        if self.update_from_generated_enabled:
+            rng = self.random
+            group_size = min(group_size, len(data))
+        for _ in range(count):
+            yield rng.sample(data, group_size)
+
+    def get_samples(self) -> List:
+        return next(self.iter_sample_groups(1))
 
 
 class ProblemPoolManager:
@@ -660,9 +648,6 @@ class ProblemPoolManager:
     def __len__(self) -> int:
         return len(self.problems)
 
-    def has_existing_problems(self) -> bool:
-        return len(self.problems) > 0
-
     def clear(self, keep_ratio: float):
         if not self.problems:
             return
@@ -675,20 +660,6 @@ class ProblemPoolManager:
         keep_count = max(1, int(round(len(self.problems) * keep_ratio)))
         kept = self.random.sample(list(self.problems), k=min(keep_count, len(self.problems)))
         self.problems = deque(kept, maxlen=self.max_size)
-
-    def get_problem_by_success_rate(self, max_success_rate: float = 0.5) -> Optional[dict]:
-        if not self.problems:
-            return None
-
-        candidates = [
-            problem
-            for problem in self.problems
-            if float(problem.get("success_rate", 1.0)) <= float(max_success_rate)
-        ]
-        if not candidates:
-            candidates = list(self.problems)
-        return deepcopy(self.random.choice(candidates))
-
 
 class AgoRayPPOTrainer(RayPPOTrainer):
     """Distributed PPO trainer using Ray for scalable reinforcement learning.
@@ -1263,7 +1234,8 @@ class AgoRayPPOTrainer(RayPPOTrainer):
         print("[validate_config] All configuration checks passed successfully!")
 
     def _validate(self):
-        reward_tensor_lst = []
+        batch_scores = []
+        total_gen_time = 0.0
         data_source_lst = []
         raw_correctness_lst = []
         protocol_correctness_lst = []
@@ -1300,7 +1272,8 @@ class AgoRayPPOTrainer(RayPPOTrainer):
                 # for certain reward function (e.g. sandbox), the generation can overlap with reward
                 reward_tensor = self.val_reward_fn(test_batch)
 
-                reward_tensor_lst.append(reward_tensor)
+                batch_scores.append(reward_tensor.sum(-1).cpu())
+                total_gen_time += timing_raw["val_gen"]
                 data_source_lst.append(test_batch.non_tensor_batch.get('data_source', ['unknown'] * reward_tensor.shape[0]))
                 raw_correctness_lst.append(
                     np.asarray(
@@ -1330,8 +1303,7 @@ class AgoRayPPOTrainer(RayPPOTrainer):
                     )
                 )
 
-        reward_tensor = torch.cat([rw.sum(-1) for rw in reward_tensor_lst], dim=0).cpu()  # (batch_size,)
-        # reward_tensor = torch.cat(reward_tensor_lst, dim=0).sum(-1).cpu()  # (batch_size,)
+        reward_tensor = torch.cat(batch_scores)
         data_sources = np.concatenate(data_source_lst, axis=0)
         raw_correctness = np.concatenate(raw_correctness_lst, axis=0)
         protocol_correctness = np.concatenate(protocol_correctness_lst, axis=0)
@@ -1363,7 +1335,9 @@ class AgoRayPPOTrainer(RayPPOTrainer):
         for data_source, invalid_flags in data_source_invalid_information.items():
             metric_dict[f'val/invalid_information_rate/{data_source}'] = np.mean(np.asarray(invalid_flags) > 0.0)
 
-        metric_dict['val_gen_timing_s'] = timing_raw["val_gen"]
+        metric_dict['val_gen_timing_s'] = timing_raw["val_gen"]  # Historical last-batch timing.
+        metric_dict["val_gen_total_timing_s"] = total_gen_time
+        metric_dict["val_num_batches"] = len(batch_scores)
 
         return metric_dict
 
@@ -4977,14 +4951,6 @@ class AgoRayPPOTrainer(RayPPOTrainer):
                 valid_advantages.mean().detach().item()
             )
 
-    @staticmethod
-    def get_valid_length(batch: DataProto):
-        valid_response_lengths = []
-        for item in batch:
-            prompt_length = item.batch['prompts'].shape[-1]
-            valid_response_lengths.append(item.batch['attention_mask'][prompt_length:].sum().item())
-        return np.array(valid_response_lengths)
-        
     def _initialize_qa_buffer_manager(self, qa_buffer_path: dict):
         """Initialize QA buffer manager with data files"""
         self.qa_buffer_manager = QABufferManager(
@@ -5048,8 +5014,7 @@ class AgoRayPPOTrainer(RayPPOTrainer):
             target_batch_size,
             int(np.ceil(target_batch_size * answer_oversample_ratio)),
         )
-        for _ in range(answer_prompt_count):
-            ref_samples = self.qa_buffer_manager.get_samples()
+        for ref_samples in self.qa_buffer_manager.iter_sample_groups(answer_prompt_count):
             sample = random.choice(ref_samples)
             samples_text = sample.get("Question") or sample.get("question") or ""
 

@@ -288,16 +288,6 @@ After </question>, stop immediately.
 """
     return prefix
 
-def make_prefix_for_major_voting(question):
-    prefix = f"""Answer the given question. \
-You must conduct reasoning inside <think> and </think> first every time you get new information. \
-After reasoning, if you find you lack some knowledge or feel uncertain about it, you can call a search engine by <search> query </search> and it will return the top searched results between <information> and </information>. \
-You should perform multiple searches as much as possible to ensure the accuracy and matching of the information and thus be able to give the correct answer.
-Even if you have already found information containing the answer, you can perform further searches to ensure the accuracy of the answer.
-If you don't know the answer, just reply with '<answer> <None> </answer>' \
-If you find no further external knowledge needed, you can directly provide the answer in a short phrase or a few words inside <answer> and </answer>, without detailed illustrations. For example, <answer> Beijing </answer>. Question: {question}\n"""
-    return prefix
-
 def make_prefix_for_solver(question):
     prefix = f"""Answer the given question. \
 You must conduct reasoning inside <think> and </think> first every time you get new information. \

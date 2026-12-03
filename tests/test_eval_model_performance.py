@@ -212,6 +212,24 @@ def evaluator(keep_active=True, do_search=True):
 
 
 class ValidationPerformanceTests(unittest.TestCase):
+    def test_training_and_solver_only_validation_sum_generation_time_across_batches(self):
+        trainer, _ = evaluator()
+        independent = trainer._validate()
+        training_class = load_class("trainer/ago_ray_trainer.py", "AgoRayPPOTrainer", {"_validate"}, {
+            "torch": torch, "np": np, "DataProto": Proto, "marked_timer": fake_timer,
+        })
+        training = training_class._validate(trainer)
+
+        for key in ("val/test_score/nq", "val/test_score/hotpotqa",
+                    "val/raw_correctness/nq", "val/protocol_valid_correctness/hotpotqa",
+                    "val/invalid_information_rate/nq"):
+            self.assertEqual(training[key], independent[key])
+        self.assertEqual(training["val_gen_timing_s"], 2.0)
+        self.assertEqual(independent["val_gen_timing_s"], 4.0)
+        for metrics in (training, independent):
+            self.assertEqual(metrics["val_gen_total_timing_s"], 4.0)
+            self.assertEqual(metrics["val_num_batches"], 2)
+
     def test_all_batches_including_tail_have_identical_scores_with_optimization_off(self):
         baseline, _ = evaluator(False)
         expected = baseline._validate()

@@ -13,11 +13,17 @@ from unittest.mock import patch
 from utils.multihop_proposer import (
     DocumentPreprocessingCache,
     EntityRef,
+    EvidencePath,
     RetrievedDocument,
+    build_answer_only_passages,
+    build_context_from_path,
+    extract_certified_payload,
     find_edges_to_target,
+    format_certified_context,
     get_document_sentences_many,
     get_typed_entities_for_sentence_rows,
     regex_sentence_split,
+    serialize_certified_materials,
 )
 
 
@@ -57,6 +63,23 @@ class DocumentPreprocessingCacheTests(unittest.TestCase):
             forbidden_entities=[], answer_aliases=[], allow_answer_mentions=True,
             spacy_model="test-model", shared_cache=cache,
         )
+
+    def test_answer_only_context_shares_passages_with_serialized_materials(self):
+        self.splitter.return_value = None
+        path = EvidencePath("ANSWER_ONLY", (EntityRef("paris", "Paris"),), ())
+        for docs in ({}, {self.document.source_doc_id: self.document}):
+            with self.subTest(documents=list(docs)):
+                text = format_certified_context(path, docs)
+                materials = serialize_certified_materials(path, docs, text)
+                with patch("utils.multihop_proposer.build_answer_only_passages",
+                           wraps=build_answer_only_passages) as build_passages:
+                    context = build_context_from_path(path, docs, [])
+                build_passages.assert_called_once_with(path.entities[-1], docs)
+                self.assertEqual(context.context_text, text)
+                self.assertEqual(context.materials, materials)
+                payload = extract_certified_payload(context.materials)
+                self.assertEqual(set(payload["source_documents"]), set(docs))
+                self.assertEqual([p["source_doc_id"] for p in payload["gold_passages"]], list(docs))
 
     def test_cross_round_reuse_matches_uncached_edges_without_stale_retrieval_metadata(self):
         persistent = DocumentPreprocessingCache()

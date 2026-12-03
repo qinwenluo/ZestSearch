@@ -376,6 +376,7 @@ class SolverOnlyValTrainer:
             metric_dict["val/search_nums_mean/all"] = float(np.mean(all_search_nums))
             metric_dict["val/search_rate/all"] = float(np.mean(all_search_nums > 0.0))
         metric_dict["val_gen_timing_s"] = timing_totals["val_gen"]
+        metric_dict["val_gen_total_timing_s"] = timing_totals["val_gen"]
         metric_dict["val_score_timing_s"] = timing_totals["val_score"]
         metric_dict["val_step_timing_s"] = timing_totals["val_step"]
         metric_dict["val_num_samples"] = num_samples

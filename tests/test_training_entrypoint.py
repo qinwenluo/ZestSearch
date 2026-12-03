@@ -53,6 +53,32 @@ class SolverToolRewardTests(unittest.TestCase):
 
         self.batch.__getitem__.side_effect = row
 
+    def test_validation_decodes_only_logged_rows_and_scores_every_row(self):
+        num_rows = 25
+        self.batch.__len__.return_value = num_rows
+        self.batch.batch["input_ids"] = torch.arange(num_rows)[:, None]
+        self.batch.batch["responses"] = torch.ones(num_rows, 1, dtype=torch.long)
+        self.reward.num_examine = 1
+
+        def decode_log_rows(tokens, **kwargs):
+            return [str(row.item()) for row in tokens]
+
+        for limit, expected_count in [(None, 20), (3, 3), (0, 0)]:
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as out:
+                self.reward.test_log_dir = out
+                self.reward.validation_log_decode_limit = limit
+                self.reward.tokenizer.batch_decode = MagicMock(side_effect=decode_log_rows)
+                scores = self.reward(self.batch)
+                expected_scores = torch.ones_like(self.batch.batch["responses"], dtype=torch.float32)
+                expected_scores[3] = 0
+                torch.testing.assert_close(scores, expected_scores)
+                decoded = [len(call.args[0]) for call in self.reward.tokenizer.batch_decode.call_args_list]
+                self.assertEqual(decoded, [expected_count, expected_count])
+                log = (Path(out) / "validate.txt").read_text()
+                self.assertEqual(log.count("No."), expected_count)
+                for i in range(expected_count):
+                    self.assertIn(f"No.{i}:\n \nPrompt: {i}\n", log)
+
     def test_reused_questions_have_independent_maxima(self):
         scores = self.reward(self.batch)
         np.testing.assert_array_equal(self.batch.non_tensor_batch["max_search_num"], [1, 3, 1, 3])
