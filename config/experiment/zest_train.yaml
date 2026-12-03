@@ -1,5 +1,5 @@
 # @package _global_
-# Paper training recipe, applied after ago_trainer. Bare Hydra entrypoints retain their original defaults.
+# Qwen2.5-7B-Instruct proposes tasks; Qwen2.5-7B (Base) solves them.
 data:
   train_batch_size: 128
   val_batch_size: 256
@@ -9,8 +9,11 @@ data:
   max_obs_length: 1024
   return_raw_chat: true
 proposer_actor_rollout_ref:
+  model:
+    path: Qwen/Qwen2.5-7B-Instruct
+    tokenizer_path: ${proposer_actor_rollout_ref.model.path}
   rollout:
-    gpu_memory_utilization: 0.7
+    gpu_memory_utilization: 0.65
     max_num_batched_tokens: 18384
 actor_rollout_ref:
   actor:
@@ -26,7 +29,7 @@ actor_rollout_ref:
     use_remove_padding: true
   rollout:
     log_prob_micro_batch_size: 32
-    gpu_memory_utilization: 0.7
+    gpu_memory_utilization: 0.75
     log_prob_max_token_len_per_gpu: 18384
     max_num_batched_tokens: 18384
   ref:
@@ -38,12 +41,16 @@ trainer:
   - swanlab
   default_hdfs_dir: null
   save_freq: 100
-  test_freq: 25
+  test_freq: 50
+  val_before_train: false
   project_name: ZEST
   total_epochs: 100
   total_training_steps: 600
 max_turns: 3
 solver_actor_rollout_ref:
+  model:
+    path: Qwen/Qwen2.5-7B
+    tokenizer_path: ${solver_actor_rollout_ref.model.path}
   rollout:
     # Independent solver trajectories for the same generated question.
     n: 5
@@ -61,3 +68,4 @@ apo_compat:
     min_valid_ratio: 0.8
   reward_dynamic_sampling:
     enable: true
+    min_mixed_groups: 8

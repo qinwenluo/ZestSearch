@@ -17,7 +17,7 @@ from verl.utils.import_utils import load_extern_type
 
 from main_ago import RewardManager, create_rl_dataset
 from trainer.ago_ray_trainer import Role
-from val_only.solver_only_trainer import SolverOnlyValTrainer
+from eval_model.solver_only_trainer import SolverOnlyValTrainer
 
 
 def _build_solver_actor_rollout_ref(config):

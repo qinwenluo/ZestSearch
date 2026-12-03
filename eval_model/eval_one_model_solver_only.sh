@@ -12,14 +12,14 @@ VAL_FILE_IN_SCRIPT=""
 usage() {
     cat <<'EOF'
 Usage:
-  bash val_only/eval_one_model_solver_only.sh
-  bash val_only/eval_one_model_solver_only.sh /path/to/model [val_file]
+  bash eval_model/eval_one_model_solver_only.sh
+  bash eval_model/eval_one_model_solver_only.sh /path/to/model [val_file]
 
 Config:
   Set MODEL_PATH_IN_SCRIPT near the top of this script to run without CLI args.
 
 Environment:
-  VALIDATE_SCRIPT   Path to solver-only validate script. Default: <repo_root>/val_only/validate_solver_only.sh
+  VALIDATE_SCRIPT   Path to solver-only validate script. Default: <repo_root>/eval_model/validate_solver_only.sh
   OUTPUT_ROOT       Output root. Default: <repo_root>/eval_results_solver_only
   LOCAL_OUTPUT_ROOT Local runtime log root. Default: /tmp-data/<user>/ago_eval_results_solver_only when available, else /tmp/ago_eval_results_solver_only
   MODEL_NAME        Override the auto-generated model name.
@@ -43,11 +43,11 @@ fi
 if [ -z "$MODEL_PATH" ]; then
     usage
     echo
-    echo "MODEL_PATH_IN_SCRIPT is empty. Edit it in val_only/eval_one_model_solver_only.sh, or pass a model path as the first argument." >&2
+    echo "MODEL_PATH_IN_SCRIPT is empty. Edit it in eval_model/eval_one_model_solver_only.sh, or pass a model path as the first argument." >&2
     exit 1
 fi
 
-VALIDATE_SCRIPT="${VALIDATE_SCRIPT:-$REPO_ROOT/val_only/validate_solver_only.sh}"
+VALIDATE_SCRIPT="${VALIDATE_SCRIPT:-$REPO_ROOT/eval_model/validate_solver_only.sh}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-$REPO_ROOT/eval_results_solver_only}"
 
 if [ ! -f "$VALIDATE_SCRIPT" ]; then

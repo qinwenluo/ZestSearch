@@ -157,7 +157,7 @@ def fake_timer(name, timing, **kwargs):
     timing[name] = {"val_gen": 2.0, "val_score": 3.0, "val_step": 7.0}[name]
 
 
-Trainer = load_class("val_only/solver_only_trainer.py", "SolverOnlyValTrainer", {
+Trainer = load_class("eval_model/solver_only_trainer.py", "SolverOnlyValTrainer", {
     "_validate", "_validate_batches",
 }, {"time": time, "np": np, "torch": torch, "nullcontext": nullcontext,
     "DataProto": Proto, "marked_timer": fake_timer,
@@ -317,7 +317,7 @@ class LauncherPerformanceTests(unittest.TestCase):
                                       'ROLLOUT_ENFORCE_EAGER', 'VAL_STOP_AT_SEARCH', 'VLLM_USE_V1', 'VLLM_ATTENTION_BACKEND'}}
                 env.update(CUDA_VISIBLE_DEVICES='4,5,6,7', EVAL_4GPU_PROFILE=profile,
                            PROFILE_CAPTURE=str(capture), DRY_RUN='true', **overrides)
-                command = ['bash', 'val_only/eval_4gpu_throughput.sh', str(target), 'test data.parquet']
+                command = ['bash', 'eval_model/eval_4gpu_throughput.sh', str(target), 'test data.parquet']
                 result = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse(capture.exists())
@@ -335,7 +335,7 @@ class LauncherPerformanceTests(unittest.TestCase):
 
     def test_four_gpu_entry_rejects_invalid_gpu_layout(self):
         for visible in ('0,1', '0,1,1,3', '0,,2,3'):
-            result = subprocess.run(['bash', 'val_only/eval_4gpu_throughput.sh'], cwd=ROOT,
+            result = subprocess.run(['bash', 'eval_model/eval_4gpu_throughput.sh'], cwd=ROOT,
                 env={**os.environ, 'CUDA_VISIBLE_DEVICES': visible, 'DRY_RUN': 'true'},
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
@@ -361,7 +361,7 @@ class LauncherPerformanceTests(unittest.TestCase):
                 conda = root / "init.sh"
                 conda.write_text("conda() { :; }\n")
                 capture = root / "arguments"
-                result = subprocess.run(["bash", "val_only/validate_solver_only.sh", str(model), str(val)],
+                result = subprocess.run(["bash", "eval_model/validate_solver_only.sh", str(model), str(val)],
                     cwd=ROOT, text=True, capture_output=True, env={**os.environ,
                         "PATH": str(binary) + os.pathsep + os.environ["PATH"],
                         "CAPTURE": str(capture), "CONDA_INIT_SCRIPT": str(conda),

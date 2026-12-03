@@ -18,7 +18,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers, decoders, trainers
 from transformers import PreTrainedTokenizerFast
 
 from test_generation_session import setup, helper_namespace, Batch
-from test_val_only_performance import load_class
+from test_eval_model_performance import load_class
 from utils.val_rollout import verify_search_stop_params
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -243,7 +243,7 @@ class WorkerTransferTests(unittest.TestCase):
 
 class SamplingConfigurationTests(unittest.TestCase):
     def test_disabled_logprobs_affect_only_merged_evaluation_config_and_can_be_restored(self):
-        source = ROOT / 'val_only/main_solver_val.py'
+        source = ROOT / 'eval_model/main_solver_val.py'
         fn = next(n for n in ast.parse(source.read_text()).body
                   if isinstance(n, ast.FunctionDef) and n.name == '_build_solver_actor_rollout_ref')
         namespace = {'OmegaConf': OmegaConf, 'open_dict': open_dict}
@@ -305,7 +305,7 @@ class SamplingConfigurationTests(unittest.TestCase):
 
     @staticmethod
     def _build_function():
-        source = ROOT / 'val_only/main_solver_val.py'
+        source = ROOT / 'eval_model/main_solver_val.py'
         fn = next(n for n in ast.parse(source.read_text()).body
                   if isinstance(n, ast.FunctionDef) and n.name == '_build_solver_actor_rollout_ref')
         namespace = {'OmegaConf': OmegaConf, 'open_dict': open_dict}

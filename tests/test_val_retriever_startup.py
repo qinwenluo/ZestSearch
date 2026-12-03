@@ -30,7 +30,7 @@ def launch_environment(port, **overrides):
         (binary / 'python3').write_text(f'#!{sys.executable}\n' + '''
 import json, os, sys
 from pathlib import Path
-if sys.argv[1:3] == ['-m', 'val_only.main_solver_val']:
+if sys.argv[1:3] == ['-m', 'eval_model.main_solver_val']:
     Path(os.environ['TEST_EVAL_CAPTURE']).write_text(json.dumps({'args': sys.argv[1:], 'no_proxy': os.environ.get('no_proxy', '')}))
     sys.exit(int(os.environ.get('TEST_EVAL_STATUS', 0)))
 os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
@@ -74,7 +74,7 @@ server.serve_forever()
                    RETRIEVER_HEALTH_TIMEOUT='5', KEEP_RETRIEVER_AFTER_RUN='false')
         env.update(overrides)
         def run():
-            return subprocess.run(['/bin/bash', str(ROOT / 'val_only/validate_solver_only.sh'), str(model), str(val)],
+            return subprocess.run(['/bin/bash', str(ROOT / 'eval_model/validate_solver_only.sh'), str(model), str(val)],
                                   cwd=root, env=env, capture_output=True, text=True, timeout=15)
         try:
             yield run, capture, child_trace, root

@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$REPO_ROOT/scripts/launch_common.sh"
-[[ $# -ge 1 ]] || fail "Usage: bash val_only/validate_solver_only.sh MODEL [VAL_PARQUET]"
+[[ $# -ge 1 ]] || fail "Usage: bash eval_model/validate_solver_only.sh MODEL [VAL_PARQUET]"
 MODEL_PATH="$1"
 [[ "$MODEL_PATH" == /* ]] || MODEL_PATH="$PWD/$MODEL_PATH"
 VAL_FILE="${2:-${VAL_FILE:-${DATA_DIR:-$REPO_ROOT/data}/test.parquet}}"
@@ -64,4 +64,4 @@ eval_args=(
     "retriever.url=$RETRIEVER_URL"
     "++retriever.search_cache_size=${VAL_SEARCH_CACHE_SIZE:-4096}"
 )
-run_on_cluster python3 -m val_only.main_solver_val "${eval_args[@]}" "${@:3}"
+run_on_cluster python3 -m eval_model.main_solver_val "${eval_args[@]}" "${@:3}"

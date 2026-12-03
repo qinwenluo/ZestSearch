@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: bash val_only/merge_checkpoints.sh {solver|proposer} <global_step_dir> [...]"
+    echo "Usage: bash eval_model/merge_checkpoints.sh {solver|proposer} <global_step_dir> [...]"
 }
 case "${1:-}" in solver|proposer) role=$1 ;; -h|--help) usage; exit 0 ;; *) usage >&2; exit 2 ;; esac
 shift

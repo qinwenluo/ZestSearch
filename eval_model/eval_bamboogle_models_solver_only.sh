@@ -2,7 +2,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
-    echo "Usage: bash val_only/eval_bamboogle_models_solver_only.sh <model_dir> [...]"; exit 0
+    echo "Usage: bash eval_model/eval_bamboogle_models_solver_only.sh <model_dir> [...]"; exit 0
 fi
 (( $# )) || { echo "Pass one or more model directories." >&2; exit 2; }
 dataset="${BAMBOOGLE_VAL_FILE:-$here/../bamboogle_test.parquet}"

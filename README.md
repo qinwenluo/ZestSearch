@@ -16,7 +16,7 @@ ZEST-Search 从参考问题生成目标实体，依据检索证据构造训练�
 
 ## 单节点
 
-下例使用已有检索服务。将模型、数据和服务地址换为本机可用的路径。模型权重和输入数据需要各参与节点可读。训练默认把每节点 GPU 均分给两个角色，默认每个角色使用 TP=2。每节点只有两张卡时可设 `TENSOR_MODEL_PARALLEL_SIZE=1`。
+唯一的训练示例使用 **Qwen2.5-7B-Instruct** 生成问题，使用 **Qwen2.5-7B Base** 解题，对应模型 ID 分别为 `Qwen/Qwen2.5-7B-Instruct` 和 `Qwen/Qwen2.5-7B`。下例使用本地模型目录和已有的检索服务。每个节点的 GPU 均分给两个角色，默认每个角色使用 TP=2。每节点只有两张卡时可设 `TENSOR_MODEL_PARALLEL_SIZE=1`。
 
 ```bash
 export DATA_DIR=/data/zest
@@ -29,7 +29,7 @@ bash scripts/train.sh
 bash scripts/eval.sh /checkpoints/solver_actor_merged_hf /data/zest/test.parquet
 ```
 
-在上述命令前加 `DRY_RUN=true` 可查看分配的节点角色、GPU 数和执行命令。固定训练参数见 `config/experiment/zest_train.yaml`。训练命令末尾可追加 Hydra 覆盖，例如 `trainer.total_training_steps=50`。通用入口按论文预设运行 600 步，非法 information 惩罚为 -1。已有 `scripts/3B.sh`、`scripts/7B.sh` 等实验入口保留各自设置，包括训练步数、奖励系数和模型路径；迁移历史预设时可以显式指定本地模型目录。7B 冻结 proposer 预设把冻结步数传给训练器，默认覆盖全部 400 步。Instruct proposer 的冻结对照默认保存到独立的 `ago-qwen2.5-7b-freeze-proposer` 目录。
+在命令前加 `DRY_RUN=true` 可预览启动命令。训练配置集中在 `config/experiment/zest_train.yaml`，默认运行 600 步，每 50 步验证一次。单次实验可直接覆盖参数，例如 `bash scripts/train.sh trainer.total_training_steps=50`。
 
 ## 多节点
 
@@ -50,7 +50,7 @@ bash scripts/train.sh
 
 ## 评测与 Judge
 
-`bash val_only/eval_checkpoint.sh --list` 查看已登记的 checkpoint 预设。通用 solver 评测按 parquet 中的 `data_source` 汇总 EM 和搜索指标，将日志及 TSV 写入 `OUTPUT_ROOT`。七个基准为 NQ、TriviaQA、PopQA、HotpotQA、2WikiMultiHopQA、MuSiQue 和 Bamboogle。数据仅含部分基准时，汇总表中的宏平均只覆盖实际出现的基准。[评测说明](val_only/README.md)
+`bash eval_model/eval_checkpoint.sh --list` 查看已登记的 checkpoint 预设。通用 solver 评测按 parquet 中的 `data_source` 汇总 EM 和搜索指标，将日志及 TSV 写入 `OUTPUT_ROOT`。七个基准为 NQ、TriviaQA、PopQA、HotpotQA、2WikiMultiHopQA、MuSiQue 和 Bamboogle。数据仅含部分基准时，汇总表中的宏平均只覆盖实际出现的基准。[评测说明](eval_model/README.md)
 
 可通过 OpenAI 兼容端点调用 `LLMAsAJudge`。示例在已有服务上进行批量答案匹配。
 

@@ -16,7 +16,7 @@ import time
 
 import torch
 from transformers import AutoTokenizer
-from test_val_only_preprocessing import TensorHelper, TensorConfig, observation_manager, tokenizer_fixture
+from test_eval_model_preprocessing import TensorHelper, TensorConfig, observation_manager, tokenizer_fixture
 
 
 def median_ms(fn, count):

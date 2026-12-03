@@ -12,8 +12,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TRAIN = ["bash", str(ROOT / "scripts/7B-freeze-proposer.sh")]
-EVAL = ["bash", str(ROOT / "val_only/validate_solver_only.sh")]
+TRAIN = ["bash", str(ROOT / "scripts/train.sh")]
+EVAL = ["bash", str(ROOT / "eval_model/validate_solver_only.sh")]
 
 
 def free_port():
@@ -24,7 +24,7 @@ def free_port():
 
 class LaunchTests(unittest.TestCase):
     def test_dry_runs_for_local_and_cluster(self):
-        for script, module in [(TRAIN, "main_ago"), (EVAL + ["/models/solver", "/data/val"], "val_only.main_solver_val")]:
+        for script, module in [(TRAIN, "main_ago"), (EVAL + ["/models/solver", "/data/val"], "eval_model.main_solver_val")]:
             for count, rank in [(1, 0), (2, 0), (2, 1)]:
                 with self.subTest(module=module, count=count, rank=rank):
                     env = dict(os.environ, DRY_RUN="1", CUDA_VISIBLE_DEVICES="0,1,2,3", DISTRIBUTED_NODE_COUNT=str(count),
@@ -41,7 +41,6 @@ class LaunchTests(unittest.TestCase):
                     self.assertTrue(any(arg.startswith("retriever.url=http://head.cluster:") for arg in args))
                     if module == "main_ago":
                         self.assertIn("+experiment=zest_train", args)
-                        self.assertIn("apo_compat.schedule.freeze_proposer_steps=400", args)
                     else:
                         self.assertIn("data.val_files=/data/val", args)
 

@@ -2,7 +2,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
-    echo "Usage: MODEL_ROOT=/path/to/checkpoints bash val_only/eval_7b_reward_ablation_models.sh [test.parquet]"; exit 0
+    echo "Usage: MODEL_ROOT=/path/to/checkpoints bash eval_model/eval_7b_reward_ablation_models.sh [test.parquet]"; exit 0
 fi
 (( $# <= 1 )) || { echo "Expected at most one validation file." >&2; exit 2; }
 models=(ago-qwen2.5-7b-1-acc ago-qwen2.5-7b-solver-tool-reward0.2 ago-qwen2.5-7b-solver-tool-reward0.5)

@@ -101,7 +101,7 @@ class ValidationRayInitializationTests(unittest.TestCase):
                 ray.is_initialized.return_value = False
                 ray.get_runtime_context.return_value.get_node_id.return_value = "driver-node"
                 main = load_entrypoint_definition(
-                    "main", "val_only/main_solver_val.py", os=os, tempfile=tempfile, ray=ray,
+                    "main", "eval_model/main_solver_val.py", os=os, tempfile=tempfile, ray=ray,
                     NodeAffinitySchedulingStrategy=affinity, SolverOnlyTaskRunner=runner,
                     is_cuda_available=False, OmegaConf=OmegaConf, get_ppo_ray_runtime_env=lambda: {},
                 )

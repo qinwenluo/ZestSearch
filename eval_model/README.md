@@ -3,9 +3,9 @@
 `checkpoint_presets.tsv` 记录历史 checkpoint 的模型目录、端口、分词器和评测参数。使用统一入口选择预设，或沿用 `eval_scripts/` 下的同名符号链接。
 
 ```bash
-bash val_only/eval_checkpoint.sh --list
-DRY_RUN=true bash val_only/eval_checkpoint.sh ago-llama3-8b-to-qwen25-7b-base_step450
-CHECKPOINT_PATH=/path/to/model bash val_only/eval_checkpoint.sh ago-qwen2.5-7b_step400 /path/to/test.parquet
+bash eval_model/eval_checkpoint.sh --list
+DRY_RUN=true bash eval_model/eval_checkpoint.sh ago-llama3-8b-to-qwen25-7b-base_step450
+CHECKPOINT_PATH=/path/to/model bash eval_model/eval_checkpoint.sh ago-qwen2.5-7b_step400 /path/to/test.parquet
 ```
 
 评测通过 `validate_solver_only.sh` 使用以下配置。
@@ -38,7 +38,7 @@ CHECKPOINT_PATH=/path/to/model bash val_only/eval_checkpoint.sh ago-qwen2.5-7b_s
 正常运行，无需修改原来的模型脚本：
 
 ```bash
-bash val_only/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step450.sh
+bash eval_model/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step450.sh
 ```
 
 在相同 GPU、模型、验证集上，对比优化关闭时的耗时。用不同 `MODEL_NAME` 保留两次输出：
@@ -48,10 +48,10 @@ MODEL_NAME=step450_baseline \
 VAL_KEEP_ENGINE_ACTIVE=false VAL_ROLLOUT_ONLY=false VAL_SEARCH_CACHE_SIZE=0 \
 VAL_OBSERVATION_CACHE_SIZE=0 VAL_DISABLE_LOGPROBS=false VAL_FAST_PADDING=false \
 VAL_PRECOMPUTE_RAW_PROMPT_IDS=false VAL_RESPONSE_ONLY=false \
-bash val_only/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step450.sh
+bash eval_model/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step450.sh
 
 MODEL_NAME=step450_optimized \
-bash val_only/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step450.sh
+bash eval_model/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step450.sh
 ```
 
 先检查默认优化的效果，再逐项调整 `VAL_BATCH_SIZE`、`TENSOR_MODEL_PARALLEL_SIZE` 和
@@ -68,30 +68,30 @@ CUDA Graph 有额外显存和启动开销，尤其检索器共用 GPU 时，应�
 
 ```bash
 # 当前软件优化 + 原资源配置：TP=4、batch=128
-EVAL_4GPU_PROFILE=baseline bash val_only/eval_4gpu_throughput.sh
+EVAL_4GPU_PROFILE=baseline bash eval_model/eval_4gpu_throughput.sh
 
 # 当前软件优化 + 吞吐候选配置：TP=2、batch=256
-bash val_only/eval_4gpu_throughput.sh
+bash eval_model/eval_4gpu_throughput.sh
 
 # GPU 生成候选配置：TP=2、batch=256、CUDA Graph、搜索提前停止
-EVAL_4GPU_PROFILE=gpu bash val_only/eval_4gpu_throughput.sh
+EVAL_4GPU_PROFILE=gpu bash eval_model/eval_4gpu_throughput.sh
 
 # 先查看命令；不会启动模型或检索服务
-DRY_RUN=true bash val_only/eval_4gpu_throughput.sh
+DRY_RUN=true bash eval_model/eval_4gpu_throughput.sh
 ```
 
 入口默认使用上述 step450 模型脚本；也可显式传入其他 `eval_scripts/*.sh` 及验证集：
 
 ```bash
-bash val_only/eval_4gpu_throughput.sh val_only/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step450.sh /path/to/test.parquet
+bash eval_model/eval_4gpu_throughput.sh eval_model/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step450.sh /path/to/test.parquet
 ```
 
 同一实验的 **step500** 有独立入口，直接使用四卡、TP=2、batch=256、CUDA Graph 和搜索提前停止：
 
 ```bash
-bash val_only/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step500.sh
+bash eval_model/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step500.sh
 # 只查看模型路径和配置，不启动评测
-DRY_RUN=true bash val_only/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step500.sh
+DRY_RUN=true bash eval_model/eval_scripts/eval_ago-llama3-8b-to-qwen25-7b-base_step500.sh
 ```
 
 该入口读取 `global_step_500/solver_actor_merged_hf`，默认输出名称为
@@ -137,13 +137,13 @@ worker 初始化会检查实际 SamplingParams，若所安装的 verl 忽略配�
 
 ```bash
 # 对照：TP4 / batch128 / eager / 无搜索提前停止
-EVAL_4GPU_PROFILE=baseline bash val_only/eval_4gpu_throughput.sh
+EVAL_4GPU_PROFILE=baseline bash eval_model/eval_4gpu_throughput.sh
 # 仅开启 CUDA Graph
-EVAL_4GPU_PROFILE=baseline ROLLOUT_ENFORCE_EAGER=false bash val_only/eval_4gpu_throughput.sh
+EVAL_4GPU_PROFILE=baseline ROLLOUT_ENFORCE_EAGER=false bash eval_model/eval_4gpu_throughput.sh
 # 仅开启搜索提前停止
-EVAL_4GPU_PROFILE=baseline VAL_STOP_AT_SEARCH=true bash val_only/eval_4gpu_throughput.sh
+EVAL_4GPU_PROFILE=baseline VAL_STOP_AT_SEARCH=true bash eval_model/eval_4gpu_throughput.sh
 # 完整候选配置
-EVAL_4GPU_PROFILE=gpu bash val_only/eval_4gpu_throughput.sh
+EVAL_4GPU_PROFILE=gpu bash eval_model/eval_4gpu_throughput.sh
 ```
 
 比较 `val_samples_per_s`、`val_wall_timing_s`、初始化时间以及 EM / 搜索次数。
@@ -180,8 +180,8 @@ EVAL_4GPU_PROFILE=gpu bash val_only/eval_4gpu_throughput.sh
 ## 本地回归检查
 
 ```bash
-python3 -m pytest -q tests/test_generation_session.py tests/test_val_only_performance.py \
-    tests/test_val_only_preprocessing.py tests/test_rollout_lifecycle.py tests/test_solver_launchers.py
+python3 -m pytest -q tests/test_generation_session.py tests/test_eval_model_performance.py \
+    tests/test_eval_model_preprocessing.py tests/test_rollout_lifecycle.py tests/test_solver_launchers.py
 ```
 
 这些检查运行真实的 Python 生成循环、评测指标汇总和启动脚本，但使用模拟 worker、检索响应与 CPU 张量，
@@ -190,8 +190,7 @@ python3 -m pytest -q tests/test_generation_session.py tests/test_val_only_perfor
 ## 深度分析与本地微基准（2026-10-31）
 
 本地使用 PyTorch 2.8、4 个 CPU 线程、真实 Qwen2.5-7B tokenizer，对合成检索文本进行 5 次重复，
-报告中位数。原始结果位于 `outputs/val_only_deep_20261031/cpu_benchmark.json`，包含源文件与
-tokenizer 哈希。它衡量局部 CPU 操作，不是四卡服务器的端到端评测速度。
+下表给出各次测量的中位数，反映指定输入下的 CPU 预处理耗时。
 
 | 工作负载 | 原实现 | 优化后（缓存未命中） | 局部加速 |
 | --- | --- | --- | --- |
@@ -210,8 +209,8 @@ batch=128、prompt 宽度=4096、response 宽度=1024、int64 的示例中，完
 复现 CPU 测量（tokenizer 路径必须已存在，不下载模型权重）：
 
 ```bash
-python3 tests/benchmark_val_only_cpu.py --tokenizer /path/to/Qwen2.5-7B \
-    --output /tmp/val_only_cpu_benchmark.json
+python3 tests/benchmark_eval_model_cpu.py --tokenizer /path/to/Qwen2.5-7B \
+    --output /tmp/eval_model_cpu_benchmark.json
 ```
 
 进一步的 GPU 优化存在两个需要单独验证的方向：
