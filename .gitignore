@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.deepeval/
 
 .venv/
 venv/
@@ -20,6 +21,10 @@ backup.swanlab/
 checkpoints/
 outputs/
 models/
+/data/
+/training_logs/
+/test_log/
+/eval_results_*/
 *.pt
 *.pth
 *.ckpt

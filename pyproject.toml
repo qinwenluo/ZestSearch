@@ -1,5 +1,5 @@
 [project]
-name = "agonew"
+name = "zest-search"
 version = "0.1.0"
 description = "ZEST-Search training and evaluation for tool-efficient search agents"
 readme = "README.md"

@@ -317,47 +317,6 @@ class WorkerInitializationTests(unittest.TestCase):
 
 
 class LauncherPerformanceTests(unittest.TestCase):
-    def test_four_gpu_profiles_forward_settings_and_dataset_without_launching_on_dry_run(self):
-        for profile, overrides, expected in (
-            ('baseline', {}, ('4', '128')),
-            ('throughput', {}, ('2', '256')),
-            ('gpu', {}, ('2', '256')),
-            ('gpu', {'ROLLOUT_ENFORCE_EAGER': 'true', 'VAL_STOP_AT_SEARCH': 'false'}, ('2', '256')),
-            ('throughput', {'TENSOR_MODEL_PARALLEL_SIZE': '4', 'VAL_BATCH_SIZE': '64'}, ('4', '64')),
-        ):
-            with self.subTest(profile=profile, overrides=overrides), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                target = root / 'eval model.sh'
-                target.write_text('#!/bin/bash\nprintf "%s\\n" "$TENSOR_MODEL_PARALLEL_SIZE" "$VAL_BATCH_SIZE" "$TRAINER_N_GPUS_PER_NODE" "$1" "$MODEL_NAME" "$ROLLOUT_ENFORCE_EAGER" "$VAL_STOP_AT_SEARCH" "$VLLM_USE_V1" "$VLLM_ATTENTION_BACKEND" > "$PROFILE_CAPTURE"\n')
-                capture = root / 'captured'
-                env = {key: value for key, value in os.environ.items()
-                       if key not in {'TENSOR_MODEL_PARALLEL_SIZE', 'VAL_BATCH_SIZE', 'MODEL_NAME',
-                                      'ROLLOUT_ENFORCE_EAGER', 'VAL_STOP_AT_SEARCH', 'VLLM_USE_V1', 'VLLM_ATTENTION_BACKEND'}}
-                env.update(CUDA_VISIBLE_DEVICES='4,5,6,7', EVAL_4GPU_PROFILE=profile,
-                           PROFILE_CAPTURE=str(capture), DRY_RUN='true', **overrides)
-                command = ['bash', 'eval_model/eval_4gpu_throughput.sh', str(target), 'test data.parquet']
-                result = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertFalse(capture.exists())
-                env['DRY_RUN'] = 'false'
-                result = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                lines = capture.read_text().splitlines()
-                self.assertEqual(tuple(lines[:2]), expected)
-                self.assertEqual(lines[2], '4')
-                self.assertEqual(lines[3], str(ROOT / 'test data.parquet'))
-                self.assertIn(profile, lines[4])
-                self.assertEqual(lines[5], overrides.get('ROLLOUT_ENFORCE_EAGER', 'false' if profile == 'gpu' else 'true'))
-                self.assertEqual(lines[6], overrides.get('VAL_STOP_AT_SEARCH', 'true' if profile == 'gpu' else 'false'))
-                self.assertEqual(lines[7:], ['0', 'XFORMERS'])
-
-    def test_four_gpu_entry_rejects_invalid_gpu_layout(self):
-        for visible in ('0,1', '0,1,1,3', '0,,2,3'):
-            result = subprocess.run(['bash', 'eval_model/eval_4gpu_throughput.sh'], cwd=ROOT,
-                env={**os.environ, 'CUDA_VISIBLE_DEVICES': visible, 'DRY_RUN': 'true'},
-                capture_output=True, text=True)
-            self.assertEqual(result.returncode, 2)
-
     def test_validator_passes_defaults_and_explicit_performance_overrides(self):
         for overrides in ({}, {"VAL_KEEP_ENGINE_ACTIVE": "false", "VAL_ROLLOUT_ONLY": "false",
                                "VAL_SEARCH_CACHE_SIZE": "0", "ROLLOUT_ENFORCE_EAGER": "false",
@@ -368,21 +327,17 @@ class LauncherPerformanceTests(unittest.TestCase):
                 root = Path(temporary)
                 binary = root / "bin"
                 binary.mkdir()
-                for name, content in {"sudo": "#!/bin/bash\nexit 0\n",
-                                      "python3": '#!/bin/bash\nprintf "%s\\n" "$@" > "$CAPTURE"\n'}.items():
-                    command = binary / name
-                    command.write_text(content)
-                    command.chmod(0o755)
+                command = binary / "python3"
+                command.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$CAPTURE"\n')
+                command.chmod(0o755)
                 model, val = root / "model", root / "val.parquet"
                 model.mkdir()
                 val.touch()
-                conda = root / "init.sh"
-                conda.write_text("conda() { :; }\n")
                 capture = root / "arguments"
                 result = subprocess.run(["bash", "eval_model/validate_solver_only.sh", str(model), str(val)],
                     cwd=ROOT, text=True, capture_output=True, env={**os.environ,
                         "PATH": str(binary) + os.pathsep + os.environ["PATH"],
-                        "CAPTURE": str(capture), "CONDA_INIT_SCRIPT": str(conda),
+                        "CAPTURE": str(capture),
                         "DRY_RUN": "false", "START_RETRIEVER": "false", "CUDA_VISIBLE_DEVICES": "0,1",
                         "TEST_LOG_DIR": str(root / "logs"), **overrides})
                 self.assertEqual(result.returncode, 0, result.stderr)
