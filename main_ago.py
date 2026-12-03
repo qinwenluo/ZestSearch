@@ -102,20 +102,17 @@ class RewardManager():
                 raise KeyError("search_nums is required when tool_reward.enable is true")
             assert len(search_nums) == len(reward_tensor), "search_nums length must be equal to batch size"
 
-            if "proposer_idx" in data.non_tensor_batch.keys():
-                uids = data.non_tensor_batch["proposer_idx"]
-
-                unique_uids, group_ids = np.unique(uids, return_inverse=True)
-
-                group_max = np.full(len(unique_uids), -np.inf)
-                np.maximum.at(group_max, group_ids, search_nums)
-
-                data.non_tensor_batch["max_search_num"] = group_max[group_ids]
-            else:
-                data.non_tensor_batch["max_search_num"] = np.full(
-                    len(reward_tensor),
-                    np.max(search_nums),
-                )
+            # The solver assigns one uid before repeating each input for rollout.
+            # Different pool questions share proposer_idx=-1, even after batch reordering.
+            uids = data.non_tensor_batch.get("uid")
+            if uids is None:
+                uids = data.non_tensor_batch.get("proposer_idx")
+                if uids is None or np.any(np.asarray(uids) < 0):
+                    raise ValueError("Tool reward requires a solver uid for rows without a valid proposer_idx")
+            unique_uids, group_ids = np.unique(uids, return_inverse=True)
+            group_max = np.full(len(unique_uids), -np.inf)
+            np.maximum.at(group_max, group_ids, search_nums)
+            data.non_tensor_batch["max_search_num"] = group_max[group_ids]
 
         already_print_data_sources = {}
 
