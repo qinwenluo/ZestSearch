@@ -1,15 +1,15 @@
 import logging
-import random
-import re
-from typing import Any, Dict, List
-
-from openai import OpenAI
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
+
 class LLMAsAJudge:
+    """Optional OpenAI-compatible client for answer matching and evidence-only QA."""
 
     def __init__(self, base_url: str, api_key: str, model: str):
+        from openai import OpenAI
+
         self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=30.0, max_retries=3)
         self.model = model
 
@@ -49,7 +49,8 @@ Please respond only with "Correct" or "Wrong". Do not provide any additional exp
             judgment = response.choices[0].message.content.strip()
             logger.debug(f"LLM judgment result: {judgment}")
 
-            return "correct" in judgment.lower()
+            # Match the complete verdict, ignoring case and a trailing period.
+            return judgment.casefold().removesuffix(".") == "correct"
 
         except Exception as e:
             logger.error(f"LLM judgment error: {e}")
@@ -89,7 +90,7 @@ Requirements:
             logger.error(f"LLM answer generation error: {e}")
             return ""
 
-    def 是batch_model_based_match(self, evaluations: list[dict]) -> list[bool]:
+    def batch_model_based_match(self, evaluations: list[dict]) -> list[bool]:
         """
         Batch evaluation of answers
 
@@ -113,6 +114,8 @@ Requirements:
                 results.append(False)
         return results
 
+    # Compatibility with the original exported spelling.
+    是batch_model_based_match = batch_model_based_match
 
     def close(self):
         """Close client connection"""

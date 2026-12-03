@@ -32,13 +32,14 @@ import json, os, sys
 from pathlib import Path
 if sys.argv[1:3] == ['-m', 'val_only.main_solver_val']:
     Path(os.environ['TEST_EVAL_CAPTURE']).write_text(json.dumps({'args': sys.argv[1:], 'no_proxy': os.environ.get('no_proxy', '')}))
-    sys.exit(0)
+    sys.exit(int(os.environ.get('TEST_EVAL_STATUS', 0)))
 os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 ''')
         (binary / 'python').write_text(f'#!{sys.executable}\n' + '''
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json, os, sys
 from pathlib import Path
+assert Path(sys.argv[sys.argv.index('-u') + 1]).is_file()
 if os.environ.get('TEST_CHILD_FAILURE') == 'true':
     print('Traceback: injected retriever index-loading failure', flush=True)
     sys.exit(23)
@@ -61,14 +62,12 @@ server.serve_forever()
         model, val = root / 'model', root / 'val.parquet'
         model.mkdir()
         val.touch()
-        init = root / 'conda.sh'
-        init.write_text('conda() { export CONDA_DEFAULT_ENV="$2"; }\n')
         env = {key: value for key, value in os.environ.items()
                if key not in {'RETRIEVER_URL', 'RETRIEVER_PID', 'RETRIEVER_LOG_FILE',
                               'RETRIEVER_HEALTH_STRICT', 'RETRIEVER_BATCH_SIZE'}}
-        env.update(PATH=str(binary) + os.pathsep + os.environ['PATH'], DRY_RUN='true',
+        env.update(PATH=str(binary) + os.pathsep + os.environ['PATH'], DRY_RUN='false',
                    TEST_EVAL_CAPTURE=str(capture), TEST_CHILD_TRACE=str(child_trace),
-                   CONDA_INIT_SCRIPT=str(init), TEST_LOG_DIR=str(root / 'logs'),
+                   TEST_LOG_DIR=str(root / 'logs'),
                    CUDA_VISIBLE_DEVICES='0,1,2,3', TRAINER_N_GPUS_PER_NODE='4',
                    START_RETRIEVER='true', RETRIEVER_PORT=str(port), RETRIEVER_AUTO_PORT='true',
                    RETRIEVER_HEALTH_REQUEST_TIMEOUT='1', RETRIEVER_HEALTH_INTERVAL='0.05',
@@ -76,7 +75,7 @@ server.serve_forever()
         env.update(overrides)
         def run():
             return subprocess.run(['/bin/bash', str(ROOT / 'val_only/validate_solver_only.sh'), str(model), str(val)],
-                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=15)
+                                  cwd=root, env=env, capture_output=True, text=True, timeout=15)
         try:
             yield run, capture, child_trace, root
         finally:
@@ -119,6 +118,37 @@ class ValRetrieverStartupTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertEqual(json.loads(child_trace.read_text())['batch_size'], 256)
 
+    def test_failed_evaluation_cleans_up_its_retriever_and_returns_status(self):
+        with socket.socket() as reserved:
+            reserved.bind(('127.0.0.1', 0))
+            port = reserved.getsockname()[1]
+        with launch_environment(port, TEST_EVAL_STATUS='17') as (run, _, child_trace, _):
+            result = run()
+            self.assertEqual(result.returncode, 17, result.stderr + result.stdout)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(json.loads(child_trace.read_text())['pid'], 0)
+
+    def test_existing_local_service_can_recover_from_503(self):
+        statuses = iter((503, 503, 200))
+        with local_http(lambda: next(statuses, 200), b'{"result": [[]]}') as url:
+            port = int(url.split(':')[2].split('/')[0])
+            with launch_environment(port) as (run, capture, child_trace, _):
+                result = run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('retriever.url=' + url, json.loads(capture.read_text())['args'])
+                self.assertFalse(child_trace.exists())
+
+    def test_unavailable_external_service_times_out_before_evaluation(self):
+        with local_http(503) as url:
+            port = int(url.split(':')[2].split('/')[0])
+            with launch_environment(port, START_RETRIEVER='false', RETRIEVER_URL=url, RETRIEVER_HEALTH_TIMEOUT='0') as (run, capture, child_trace, _):
+                result = run()
+                self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+                self.assertIn('HTTP 503', result.stderr)
+                self.assertIn('timed out', result.stderr)
+                self.assertFalse(child_trace.exists())
+                self.assertFalse(capture.exists())
+
     def test_healthy_service_is_reused_without_starting_or_stopping_it(self):
         with local_http(200, b'{"result": [[]]}') as url:
             port = int(url.split(':')[2].split('/')[0])
@@ -137,7 +167,7 @@ class ValRetrieverStartupTests(unittest.TestCase):
             for overrides in ({'RETRIEVER_URL': url}, {'RETRIEVER_AUTO_PORT': 'false'}):
                 with self.subTest(overrides=overrides), launch_environment(port, **overrides) as (run, capture, child_trace, _):
                     result = run()
-                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertFalse(capture.exists())
                     self.assertFalse(child_trace.exists())
                     self.assertIn('HTTP 404', result.stderr)

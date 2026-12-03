@@ -1,0 +1,63 @@
+# @package _global_
+# Paper training recipe, applied after ago_trainer. Bare Hydra entrypoints retain their original defaults.
+data:
+  train_batch_size: 128
+  val_batch_size: 256
+  max_prompt_length: 4096
+  max_response_length: 1024
+  max_start_length: 2048
+  max_obs_length: 1024
+  return_raw_chat: true
+proposer_actor_rollout_ref:
+  rollout:
+    gpu_memory_utilization: 0.7
+    max_num_batched_tokens: 18384
+actor_rollout_ref:
+  actor:
+    optim:
+      lr: 3.0e-07
+      lr_warmup_steps_ratio: 0.285
+    ppo_mini_batch_size: 64
+    ppo_micro_batch_size: 16
+    state_masking: true
+    ppo_max_token_len_per_gpu: 18384
+  model:
+    enable_gradient_checkpointing: true
+    use_remove_padding: true
+  rollout:
+    log_prob_micro_batch_size: 32
+    gpu_memory_utilization: 0.7
+    log_prob_max_token_len_per_gpu: 18384
+    max_num_batched_tokens: 18384
+  ref:
+    log_prob_micro_batch_size: 32
+    log_prob_max_token_len_per_gpu: 18384
+trainer:
+  logger:
+  - console
+  - swanlab
+  default_hdfs_dir: null
+  save_freq: 100
+  test_freq: 25
+  project_name: ZEST
+  total_epochs: 100
+  total_training_steps: 600
+max_turns: 3
+solver_actor_rollout_ref:
+  rollout:
+    # Independent solver trajectories for the same generated question.
+    n: 5
+tool_reward:
+  # A model-authored <information> observation invalidates the trajectory.
+  invalid_information_penalty: -1.0
+apo_compat:
+  enable: true
+  proposer_reward:
+    type: intermediate_difficulty
+    search_bonus_beta: 0.1
+  dynamic_sampling:
+    enable: true
+    max_retry_attempts: 3
+    min_valid_ratio: 0.8
+  reward_dynamic_sampling:
+    enable: true

@@ -51,7 +51,6 @@ from llm_agent.generation import (
     GenerationConfig,
 )
 from utils.prompt_prefix import make_prefix_for_proposer_answer, make_prefix_for_proposer_question, make_prefix_for_solver
-from utils.dataset_sampler import ValidQuestionSampler
 from utils.qa_em_format import extract_solution, format_score_compute
 from utils.answer_filtration import (
     answer_pre_retrieval_filter_reason,
@@ -843,7 +842,6 @@ class AgoRayPPOTrainer(RayPPOTrainer):
 
         self.global_question_index = 0  # 全局问题索引，还需要加上数据集的 
 
-        self.valid_question_sampler = ValidQuestionSampler(train_dataset, config.data.get("seed", 1))
 
         self.load_log_path = self.config.trainer.get(
             "test_log_dir",
@@ -2039,14 +2037,6 @@ class AgoRayPPOTrainer(RayPPOTrainer):
 
         # load checkpoint before doing anything
         self._load_checkpoint()
-
-        if parse_config_bool(
-            OmegaConf.select(self.config, "qa_generation_only.enable"),
-            default=False,
-            name="qa_generation_only.enable",
-        ):
-            self._run_qa_generation_only(logger=logger)
-            return
 
         # perform validation before training
         # currently, we only support validation using the reward_function.
@@ -3459,233 +3449,6 @@ class AgoRayPPOTrainer(RayPPOTrainer):
 
         return final_gen_batch_output, timing_raw
 
-    def _generate_role_sequences_for_qa_only(self, batch: DataProto, role: str = "proposer") -> DataProto:
-        """Run model rollout without reward/logprob/update for QA-generation-only evaluation."""
-        is_proposer = role == "proposer"
-        role_index = 0 if is_proposer else 1
-        actor_rollout_ref_cfg = (
-            self.config.proposer_actor_rollout_ref if is_proposer else self.config.solver_actor_rollout_ref
-        )
-
-        batch_keys_to_pop = ["input_ids", "attention_mask", "position_ids"]
-        non_tensor_batch_keys_to_pop = ["raw_prompt_ids"]
-        for key in [
-            "multi_modal_data",
-            "raw_prompt",
-            "tools_kwargs",
-            "interaction_kwargs",
-            "index",
-            "agent_name",
-        ]:
-            if key in batch.non_tensor_batch:
-                non_tensor_batch_keys_to_pop.append(key)
-
-        gen_batch = batch.pop(
-            batch_keys=batch_keys_to_pop,
-            non_tensor_batch_keys=non_tensor_batch_keys_to_pop,
-        )
-        gen_batch.meta_info["global_steps"] = self.global_steps
-        gen_batch = gen_batch.repeat(repeat_times=actor_rollout_ref_cfg.rollout.n, interleave=True)
-
-        with torch.no_grad():
-            if is_proposer or (not self.config.do_search):
-                gen_batch_output = self._generate_sequences_with_temporary_padding(gen_batch, role_index)
-            else:
-                first_input_ids = gen_batch.batch["input_ids"][:, -self.gen_config.max_start_length:].clone().long()
-                self.generation_manager.timing_raw = {}
-                gen_batch_output = self.generation_manager.run_llm_loop(
-                    gen_batch=gen_batch,
-                    initial_input_ids=first_input_ids,
-                )
-
-        gen_batch_output.meta_info.pop("timing", None)
-        batch.non_tensor_batch["uid"] = np.array([str(uuid.uuid4()) for _ in range(len(batch.batch))], dtype=object)
-        batch = batch.repeat(repeat_times=actor_rollout_ref_cfg.rollout.n, interleave=True)
-        batch = batch.union(gen_batch_output)
-        if "response_mask" not in batch.batch.keys():
-            batch.batch["response_mask"] = compute_response_mask(batch)
-        return batch
-
-    @staticmethod
-    def _json_default(value):
-        if isinstance(value, np.ndarray):
-            return value.tolist()
-        if isinstance(value, (np.integer, np.floating)):
-            return value.item()
-        if isinstance(value, torch.Tensor):
-            return value.detach().cpu().tolist()
-        return str(value)
-
-    def _write_json(self, path: str, payload: dict):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2, default=self._json_default)
-
-    def _run_qa_generation_only(self, logger=None):
-        cfg = self.config.get("qa_generation_only", {}) or {}
-        max_steps = int(cfg.get("max_steps", 1))
-        target_qa_pairs = cfg.get("target_qa_pairs", None)
-        target_qa_pairs = int(target_qa_pairs) if target_qa_pairs is not None else None
-        allow_fallback = parse_config_bool(
-            cfg.get("allow_fallback", False),
-            default=False,
-            name="qa_generation_only.allow_fallback",
-        )
-        output_dir = str(
-            cfg.get(
-                "output_dir",
-                os.path.join(self.load_log_path, "qa_generation_only"),
-            )
-        )
-        os.makedirs(output_dir, exist_ok=True)
-
-        self._initialize_qa_buffer_manager(qa_buffer_path=self.config.qa_buffer.dataset_path)
-
-        summary_path = os.path.join(output_dir, "summary.json")
-
-        summary = {
-            "mode": "qa_generation_only",
-            "max_steps": max_steps,
-            "target_qa_pairs": target_qa_pairs,
-            "data_train_batch_size": int(self.config.data.train_batch_size),
-            "generated_answer_records": 0,
-            "certified_prompt_records": 0,
-            "valid_qa_pairs": 0,
-            "invalid_question_reasons": defaultdict(int),
-            "steps": [],
-        }
-
-        for local_step in range(max_steps):
-            self.global_steps = local_step + 1
-            step_total_start = time.perf_counter()
-            step_metrics = {"step": self.global_steps}
-            step_timing = {}
-
-            stage_start = time.perf_counter()
-            proposer_answer_input_batch = self._get_proposer_batch()
-            step_timing["timing/prepare_answer_batch_sec"] = time.perf_counter() - stage_start
-            stage_start = time.perf_counter()
-            answer_batch = self._generate_role_sequences_for_qa_only(
-                proposer_answer_input_batch,
-                role="proposer",
-            )
-            step_timing["timing/answer_generation_sec"] = time.perf_counter() - stage_start
-            real_answer_count = int(
-                answer_batch.meta_info.get(
-                    "answer_generation_prompt_count",
-                    answer_batch.batch["responses"].shape[0],
-                )
-            )
-            real_answer_count = min(real_answer_count, answer_batch.batch["responses"].shape[0])
-            summary["generated_answer_records"] += real_answer_count
-            step_metrics["answer_records"] = real_answer_count
-            step_metrics["answer_generation_prompt_count"] = real_answer_count
-
-            proposer_metrics = {}
-            stage_start = time.perf_counter()
-            question_batch, valid_answer_nums, proposer_metrics = self._build_proposer_question_batch(
-                answer_batch,
-                proposer_metrics,
-            )
-            step_timing["timing/build_question_batch_sec"] = time.perf_counter() - stage_start
-            step_metrics.update({f"proposer/{k}": v for k, v in proposer_metrics.items()})
-            if valid_answer_nums <= 0 or question_batch is None:
-                step_timing["timing/step_total_sec"] = time.perf_counter() - step_total_start
-                step_metrics.update(step_timing)
-                summary["steps"].append(step_metrics)
-                if logger is not None:
-                    logger.log(data={f"qa_generation_only/{k}": v for k, v in step_metrics.items()}, step=self.global_steps)
-                continue
-
-            stage_start = time.perf_counter()
-            question_batch = self._generate_role_sequences_for_qa_only(question_batch, role="proposer")
-            step_timing["timing/question_generation_sec"] = time.perf_counter() - stage_start
-            stage_start = time.perf_counter()
-            question_batch, solver_batch, proposer_metrics = self.construct_qa_pairs(
-                question_batch,
-                proposer_metrics,
-                allow_fallback=allow_fallback,
-            )
-            step_timing["timing/construct_qa_pairs_sec"] = time.perf_counter() - stage_start
-
-            real_question_count = int(proposer_metrics.get("question_prompt_count", valid_answer_nums))
-            valid_question_candidates = int(proposer_metrics.get("valid_question_candidate_nums", 0))
-            selected_valid_qa_pairs = int(proposer_metrics.get("selected_valid_question_nums", 0))
-            for key, value in proposer_metrics.items():
-                if str(key).startswith("invalid_question/"):
-                    reason = str(key).split("/", 1)[1]
-                    summary["invalid_question_reasons"][reason] += int(value)
-
-            summary["certified_prompt_records"] += real_question_count
-            summary["valid_qa_pairs"] += selected_valid_qa_pairs
-            step_metrics["certified_prompt_records"] = real_question_count
-            step_metrics["valid_question_candidates"] = valid_question_candidates
-            step_metrics["selected_valid_qa_pairs"] = selected_valid_qa_pairs
-            step_metrics["valid_qa_pairs"] = selected_valid_qa_pairs
-            step_metrics.update({f"proposer/{k}": v for k, v in proposer_metrics.items()})
-            step_timing["timing/step_total_sec"] = time.perf_counter() - step_total_start
-            step_metrics.update(step_timing)
-            summary["steps"].append(step_metrics)
-
-            if logger is not None:
-                logger.log(data={f"qa_generation_only/{k}": v for k, v in step_metrics.items()}, step=self.global_steps)
-
-            stage_start = time.perf_counter()
-            self._write_json(
-                summary_path,
-                {
-                    **summary,
-                    "invalid_question_reasons": dict(summary["invalid_question_reasons"]),
-                },
-            )
-            step_metrics["timing/summary_write_sec"] = time.perf_counter() - stage_start
-            if target_qa_pairs is not None and summary["valid_qa_pairs"] >= target_qa_pairs:
-                break
-
-        self._write_json(
-            summary_path,
-            {
-                **summary,
-                "invalid_question_reasons": dict(summary["invalid_question_reasons"]),
-            },
-        )
-        print(f"[qa_generation_only] output_dir={output_dir}")
-        print(f"[qa_generation_only] valid_qa_pairs={summary['valid_qa_pairs']}")
-        print(f"[qa_generation_only] summary={summary_path}")
-
-    def _gpu_padding(self, batch: DataProto) -> DataProto:
-        num_gpus = self.config.trainer.n_gpus_per_node * self.config.trainer.nnodes // 2
-        if num_gpus <= 1:
-            return batch
-
-        batch_size = batch.batch['input_ids'].shape[0]
-        remainder = batch_size % num_gpus
-
-        if remainder == 0:
-            return batch
-
-        # Add padding sequences
-        padding_size = num_gpus - remainder
-        padded_batch = {}
-
-        for k, v in batch.batch.items():
-            # Use first sequence as padding template
-            pad_sequence = v[0:1].repeat(padding_size, *[1] * (len(v.shape) - 1))
-            padded_batch[k] = torch.cat([v, pad_sequence], dim=0)
-
-        padded_non_tensor_batch = {}
-        for k, v in batch.non_tensor_batch.items():
-            pad_sequence = np.repeat(v[0:1], repeats=padding_size, axis=0)
-            padded_non_tensor_batch[k] = np.concatenate([v, pad_sequence], axis=0)
-
-        padded_active_batch = DataProto.from_dict(padded_batch)
-
-        padded_active_batch.non_tensor_batch = padded_non_tensor_batch
-
-        padded_active_batch.meta_info = copy.deepcopy(batch.meta_info)
-
-        return padded_active_batch
-
     @staticmethod
     def _to_1d_object_array(values) -> np.ndarray:
         values = list(values)
@@ -3928,6 +3691,7 @@ class AgoRayPPOTrainer(RayPPOTrainer):
         prepared_records = []
         for reused in reused_records:
             reused.setdefault("problem_pool_uid", str(uuid.uuid4()))
+            # Pool questions have no proposer row in the current update.
             reused["proposer_idx"] = -1
             reused["source"] = "reused"
             reused["question_uid"] = str(uuid.uuid4())
@@ -4487,128 +4251,6 @@ class AgoRayPPOTrainer(RayPPOTrainer):
         metrics["reward_dynamic_sampling/reuse_kept_solver_trajectories"] = len(filtered_solver_batch.batch)
         return filtered_solver_batch, metrics
 
-    def _align_reward_dynamic_sampling_batches(
-        self,
-        proposer_batch: DataProto,
-        solver_batch: DataProto,
-    ) -> Tuple[DataProto, DataProto, Dict[str, float]]:
-        divisor = self.config.trainer.n_gpus_per_node * self.config.trainer.nnodes // 2
-        before_proposer_size = 0 if proposer_batch is None else len(proposer_batch.batch)
-        before_solver_size = 0 if solver_batch is None else len(solver_batch.batch)
-        metrics = {
-            "reward_dynamic_sampling/dp_divisor": divisor,
-            "reward_dynamic_sampling/dp_before_proposer_trajectories": before_proposer_size,
-            "reward_dynamic_sampling/dp_before_solver_trajectories": before_solver_size,
-            "reward_dynamic_sampling/dp_replicated_proposer_groups": 0,
-            "reward_dynamic_sampling/dp_replicated_solver_trajectories": 0,
-            "reward_dynamic_sampling/dp_real_oversampled_proposer_trajectories": 0,
-            "reward_dynamic_sampling/dp_real_oversampled_solver_trajectories": 0,
-            "reward_dynamic_sampling/dp_real_oversampling_used": 0.0,
-            "reward_dynamic_sampling/dp_alignment_applied": 0.0,
-            "reward_dynamic_sampling/dp_fallback_padding_used": 0.0,
-        }
-
-        if proposer_batch is None or solver_batch is None or divisor <= 1:
-            return proposer_batch, solver_batch, metrics
-
-        if before_proposer_size == 0 or before_solver_size == 0:
-            return proposer_batch, solver_batch, metrics
-
-        if before_proposer_size % divisor == 0 and before_solver_size % divisor == 0:
-            metrics["reward_dynamic_sampling/dp_after_proposer_trajectories"] = before_proposer_size
-            metrics["reward_dynamic_sampling/dp_after_solver_trajectories"] = before_solver_size
-            return proposer_batch, solver_batch, metrics
-
-        proposer_idx = np.array(solver_batch.non_tensor_batch.get("proposer_idx", []), dtype=int)
-        proposer_to_solver = defaultdict(list)
-        for solver_i, proposer_i in enumerate(proposer_idx.tolist()):
-            if 0 <= proposer_i < before_proposer_size:
-                proposer_to_solver[proposer_i].append(solver_i)
-
-        candidate_proposer_indices = sorted(proposer_to_solver.keys())
-        question_uids = solver_batch.non_tensor_batch.get("question_uid", None)
-        if question_uids is not None:
-            original_record_count = int(len(np.unique(question_uids)))
-        else:
-            original_record_count = int(solver_batch.meta_info.get("record_count", before_proposer_size))
-
-        if candidate_proposer_indices:
-            proposer_chunks = [proposer_batch]
-            solver_chunks = [solver_batch]
-            current_proposer_size = before_proposer_size
-            current_solver_size = before_solver_size
-            replicated_groups = 0
-            replicated_solver_trajectories = 0
-            max_replications = max(divisor * max(1, len(candidate_proposer_indices)), divisor)
-
-            while (
-                (current_proposer_size % divisor != 0 or current_solver_size % divisor != 0)
-                and replicated_groups < max_replications
-            ):
-                donor_idx = candidate_proposer_indices[replicated_groups % len(candidate_proposer_indices)]
-                donor_solver_indices = proposer_to_solver.get(donor_idx, [])
-                if not donor_solver_indices:
-                    break
-
-                donor_proposer_chunk = proposer_batch[[donor_idx]]
-                self._refresh_unique_row_ids(donor_proposer_chunk)
-                proposer_chunks.append(donor_proposer_chunk)
-
-                donor_solver_chunk = solver_batch[donor_solver_indices]
-                self._refresh_unique_row_ids(donor_solver_chunk)
-                donor_solver_size = len(donor_solver_chunk.batch)
-                donor_solver_chunk.non_tensor_batch["proposer_idx"] = np.full(
-                    donor_solver_size,
-                    current_proposer_size,
-                    dtype=int,
-                )
-                solver_chunks.append(donor_solver_chunk)
-
-                current_proposer_size += 1
-                current_solver_size += donor_solver_size
-                replicated_groups += 1
-                replicated_solver_trajectories += donor_solver_size
-
-            if replicated_groups > 0:
-                proposer_batch = DataProto.concat(proposer_chunks)
-                solver_batch = DataProto.concat(solver_chunks)
-                solver_batch.meta_info["record_count"] = original_record_count + replicated_groups
-                metrics["reward_dynamic_sampling/dp_replicated_proposer_groups"] = replicated_groups
-                metrics["reward_dynamic_sampling/dp_replicated_solver_trajectories"] = replicated_solver_trajectories
-
-        if len(proposer_batch.batch) % divisor != 0:
-            proposer_batch, extra_size = self._oversample_real_rows_to_divisor(
-                proposer_batch,
-                divisor,
-                clear_proposer_idx=False,
-            )
-            metrics["reward_dynamic_sampling/dp_real_oversampled_proposer_trajectories"] = extra_size
-        if len(solver_batch.batch) % divisor != 0:
-            record_count = solver_batch.meta_info.get("record_count", original_record_count)
-            solver_batch, extra_size = self._oversample_real_rows_to_divisor(
-                solver_batch,
-                divisor,
-                clear_proposer_idx=True,
-            )
-            solver_batch.meta_info["record_count"] = record_count
-            metrics["reward_dynamic_sampling/dp_real_oversampled_solver_trajectories"] = extra_size
-
-        if (
-            metrics["reward_dynamic_sampling/dp_real_oversampled_proposer_trajectories"] > 0
-            or metrics["reward_dynamic_sampling/dp_real_oversampled_solver_trajectories"] > 0
-        ):
-            metrics["reward_dynamic_sampling/dp_real_oversampling_used"] = 1.0
-
-        metrics["reward_dynamic_sampling/dp_after_proposer_trajectories"] = len(proposer_batch.batch)
-        metrics["reward_dynamic_sampling/dp_after_solver_trajectories"] = len(solver_batch.batch)
-        if (
-            metrics["reward_dynamic_sampling/dp_after_proposer_trajectories"] != before_proposer_size
-            or metrics["reward_dynamic_sampling/dp_after_solver_trajectories"] != before_solver_size
-        ):
-            metrics["reward_dynamic_sampling/dp_alignment_applied"] = 1.0
-
-        return proposer_batch, solver_batch, metrics
-
     def construct_qa_pairs(
         self,
         proposer_batch: DataProto,
@@ -4620,7 +4262,7 @@ class AgoRayPPOTrainer(RayPPOTrainer):
         return self._construct_qa_pairs_apo(proposer_batch, proposer_metrics, allow_fallback=allow_fallback)
 
     def _construct_qa_pairs_legacy(self, proposer_batch: DataProto, proposer_metrics: Dict):
-        """Legacy AGO2 proposer question extraction path."""
+        """Extract one valid question per proposer group and build its solver input batch."""
         responses = proposer_batch.batch["responses"]
 
         response_texts = self.proposer_tokenizer.batch_decode(responses, skip_special_tokens=True)
@@ -4912,6 +4554,7 @@ class AgoRayPPOTrainer(RayPPOTrainer):
         self._record_reward_component_metrics(solver_batch, solver_metrics)
         self._record_solver_behavior_metrics(solver_batch, solver_metrics)
 
+        # Task accuracy aggregates protocol-valid answer matches across solver rollouts.
         correctness_scores = self._get_correctness_scores(solver_batch, reward_tensor)
         accuracy = float(np.mean(correctness_scores > 0.0)) if correctness_scores.size else 0.0
         batch_questions = solver_batch.non_tensor_batch["questions"]
@@ -4950,6 +4593,7 @@ class AgoRayPPOTrainer(RayPPOTrainer):
         self._record_reward_component_metrics(solver_batch, solver_metrics)
         self._record_solver_behavior_metrics(solver_batch, solver_metrics)
 
+        # Task accuracy aggregates protocol-valid answer matches across solver rollouts.
         correctness_scores = self._get_correctness_scores(solver_batch, reward_tensor)
         accuracy = float(np.mean(correctness_scores > 0.0)) if correctness_scores.size else 0.0
         batch_questions = solver_batch.non_tensor_batch["questions"]
@@ -5924,7 +5568,7 @@ class AgoRayPPOTrainer(RayPPOTrainer):
 
     @staticmethod
     def _create_loss_mask(batch, metrics):
-        """Create loss mask for state tokens."""
+        """Select policy-generated response tokens for the actor loss."""
         response_length = batch.batch['responses'].shape[-1]
         response_mask = batch.batch['attention_mask'][:, -response_length:]
         

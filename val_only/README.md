@@ -1,7 +1,14 @@
 # Solver-only 评测与加速
 
-原有 `eval_scripts/*.sh`、`eval_one_model_solver_only.sh` 调用方式不变，统一通过
-`validate_solver_only.sh` 使用以下默认优化：
+`checkpoint_presets.tsv` 记录历史 checkpoint 的模型目录、端口、分词器和评测参数。使用统一入口选择预设，或沿用 `eval_scripts/` 下的同名符号链接。
+
+```bash
+bash val_only/eval_checkpoint.sh --list
+DRY_RUN=true bash val_only/eval_checkpoint.sh ago-llama3-8b-to-qwen25-7b-base_step450
+CHECKPOINT_PATH=/path/to/model bash val_only/eval_checkpoint.sh ago-qwen2.5-7b_step400 /path/to/test.parquet
+```
+
+评测通过 `validate_solver_only.sh` 使用以下配置。
 
 | 环境变量 | 默认值 | 行为 |
 | --- | --- | --- |
@@ -174,7 +181,7 @@ EVAL_4GPU_PROFILE=gpu bash val_only/eval_4gpu_throughput.sh
 
 ```bash
 python3 -m pytest -q tests/test_generation_session.py tests/test_val_only_performance.py \
-    tests/test_val_only_preprocessing.py tests/test_rollout_lifecycle.py tests/test_server_tasks.py
+    tests/test_val_only_preprocessing.py tests/test_rollout_lifecycle.py tests/test_solver_launchers.py
 ```
 
 这些检查运行真实的 Python 生成循环、评测指标汇总和启动脚本，但使用模拟 worker、检索响应与 CPU 张量，

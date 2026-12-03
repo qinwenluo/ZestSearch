@@ -114,8 +114,6 @@ class RewardManager():
             np.maximum.at(group_max, group_ids, search_nums)
             data.non_tensor_batch["max_search_num"] = group_max[group_ids]
 
-        already_print_data_sources = {}
-
         for i in range(len(data)):
             data_item = data[i]  # DataProtoItem
 
@@ -175,7 +173,6 @@ class RewardManager():
                         score = invalid_information_reward
 
             if require_search_nums:
-                assert len(search_nums) == len(data), "search_nums length must be equal to batch size when num_examine is 0"
                 tool_score = 1.0 * search_nums[i] / (data.non_tensor_batch["max_search_num"][i] + 1)
                 tool_cost_rate = float(tool_score)
                 if apply_tool_reward and invalid_information <= 0.0:
@@ -191,14 +188,6 @@ class RewardManager():
             invalid_information_flags[i] = invalid_information
 
             reward_tensor[i, valid_response_length - 1] = score
-            # all_scores.append(score)
-
-            if data_source not in already_print_data_sources:
-                already_print_data_sources[data_source] = 0
-
-            if already_print_data_sources[data_source] < self.num_examine:
-                already_print_data_sources[data_source] += 1
-                # print(sequences_str)
 
         data.non_tensor_batch["raw_correctness_reward"] = raw_correctness_rewards
         data.non_tensor_batch["correctness_reward"] = correctness_rewards
@@ -253,19 +242,16 @@ def run_ago(config) -> None:
                 for distributed PPO training including Ray initialization settings,
                 model paths, and training hyperparameters.
     """
-    # Check if Ray is not initialized
     if not ray.is_initialized():
-        # Initialize Ray with a local cluster configuration
-        # Set environment variables in the runtime environment to control tokenizer parallelism,
-        # NCCL debug level, VLLM logging level, and allow runtime LoRA updating
-        # `num_cpus` specifies the number of CPU cores Ray can use, obtained from the configuration
         runtime_env = get_ppo_ray_runtime_env()
         runtime_env.setdefault("env_vars", {})
         runtime_env["env_vars"]["SWANLAB_MODE"] = os.environ.get("SWANLAB_MODE", "offline")
-        ray.init(
-            runtime_env=runtime_env,
-            num_cpus=config.ray_init.num_cpus,
-        )
+        address = os.environ.get("RAY_ADDRESS")
+        if address and address != "local":
+            # An existing cluster owns the CPU resources declared when its nodes started.
+            ray.init(address=address, runtime_env=runtime_env)
+        else:
+            ray.init(runtime_env=runtime_env, num_cpus=config.ray_init.num_cpus)
     
     # Create a remote instance of the TaskRunner class, and
     # Execute the `run` method of the TaskRunner instance remotely and wait for it to complete

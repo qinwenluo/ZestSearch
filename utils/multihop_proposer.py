@@ -1443,32 +1443,13 @@ def certify_path(
     errors = []
     if expected_hops > 0 and len(path.edges) > expected_hops:
         errors.append("too_many_hops")
-    if path.entities[-1].entity_id != answer_entity_id:
-        errors.append("answer_not_last")
-    if len(set(path.entity_ids)) != len(path.entity_ids):
-        errors.append("repeated_entity")
-
-    for index, edge in enumerate(path.edges):
-        source_entity = path.entities[index]
-        target_entity = path.entities[index + 1]
-        if edge.from_entity_id != source_entity.entity_id or edge.to_entity_id != target_entity.entity_id:
-            errors.append(f"edge_not_contiguous:{edge.edge_id}")
-        doc = documents_by_source_id.get(edge.source_doc_id)
-        if doc is None or edge.evidence not in doc.text:
-            errors.append(f"evidence_not_verbatim:{edge.edge_id}")
-        if not contains_alias(edge.evidence, source_entity.name):
-            errors.append(f"source_not_in_evidence:{edge.edge_id}")
-        if not contains_alias(edge.evidence, target_entity.name):
-            errors.append(f"target_not_in_evidence:{edge.edge_id}")
-        if edge.relation_strength == "reject":
-            errors.append(f"rejected_edge:{edge.edge_id}")
-        if not edge_strength_at_least(edge, min_edge_strength):
-            errors.append(f"edge_strength_below_threshold:{edge.edge_id}")
-
-    if max_weak_edges is not None:
-        weak_edges = sum(1 for edge in path.edges if edge.relation_strength == "weak")
-        if weak_edges > max_weak_edges:
-            errors.append("too_many_weak_edges")
+    errors.extend(check_path_basic(
+        path,
+        documents_by_source_id,
+        answer_entity_id,
+        min_edge_strength=min_edge_strength,
+        max_weak_edges=max_weak_edges,
+    ))
     return errors
 
 

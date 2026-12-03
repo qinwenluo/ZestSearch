@@ -365,10 +365,11 @@ class LauncherPerformanceTests(unittest.TestCase):
                     cwd=ROOT, text=True, capture_output=True, env={**os.environ,
                         "PATH": str(binary) + os.pathsep + os.environ["PATH"],
                         "CAPTURE": str(capture), "CONDA_INIT_SCRIPT": str(conda),
-                        "DRY_RUN": "true", "START_RETRIEVER": "false", "CUDA_VISIBLE_DEVICES": "0,1",
+                        "DRY_RUN": "false", "START_RETRIEVER": "false", "CUDA_VISIBLE_DEVICES": "0,1",
                         "TEST_LOG_DIR": str(root / "logs"), **overrides})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 arguments = capture.read_text().splitlines()
+                self.assertIn("+experiment=zest_eval", arguments)
                 for env_key, config_key, default in (
                     ("VAL_KEEP_ENGINE_ACTIVE", "++trainer.val_keep_engine_active", "true"),
                     ("VAL_ROLLOUT_ONLY", "++trainer.val_rollout_only", "true"),
@@ -392,8 +393,8 @@ class LauncherPerformanceTests(unittest.TestCase):
                 root = Path(temporary)
                 validator = root / "validate.sh"
                 validator.write_text("#!/bin/bash\nprintf '%s\\n' 'retriever startup diagnostics' > \"$TEST_LOG_DIR/retriever.log\"\nprintf '%s\\n' 'step:0 - val/test_score/nq:0.75" + performance + "'\n")
-                result = subprocess.run(["bash", "val_only/eval_one_model_solver_only.sh", "/fake/model", "/fake/val"],
-                    cwd=ROOT, capture_output=True, text=True, env={**os.environ, "DRY_RUN": "true",
+                result = subprocess.run(["bash", str(ROOT / "scripts/eval.sh"), "/fake/model", "/fake/val"],
+                    cwd=temporary, capture_output=True, text=True, env={**os.environ, "DRY_RUN": "false",
                         "VALIDATE_SCRIPT": str(validator), "OUTPUT_ROOT": str(root / "out"),
                         "LOCAL_OUTPUT_ROOT": str(root / "local"), "MODEL_NAME": "test"})
                 self.assertEqual(result.returncode, 0, result.stderr)

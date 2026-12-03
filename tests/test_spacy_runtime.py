@@ -168,15 +168,5 @@ class SpacyRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(SpacyRuntimeError, "startup check failed"):
                 record_startup(trainer)
 
-    def test_standalone_generation_checks_ner_before_retrieval(self):
-        from proposer_generation_test.run_question_generation_test import main
-
-        with self.assertRaisesRegex(SpacyRuntimeError, "must be true"):
-            main(["--answers", "Paris", "--use-spacy", "false"])
-        self.spacy.load.side_effect = OSError("missing model")
-        with self.assertRaisesRegex(SpacyRuntimeError, "missing model"):
-            main(["--answers", "Paris"])
-
-
 if __name__ == "__main__":
     unittest.main()

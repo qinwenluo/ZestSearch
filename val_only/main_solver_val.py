@@ -6,6 +6,7 @@ from pprint import pprint
 import hydra
 import ray
 from omegaconf import OmegaConf, open_dict
+from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
 from verl.trainer.constants_ppo import get_ppo_ray_runtime_env
 from verl.trainer.ppo.core_algos import AdvantageEstimator
@@ -215,27 +216,34 @@ def main(config):
             if key in os.environ:
                 runtime_env["env_vars"][key] = os.environ[key]
         ray_init_kwargs = {"runtime_env": runtime_env}
-        dashboard_port = os.environ.get("RAY_DASHBOARD_PORT")
-        if dashboard_port:
-            ray_init_kwargs.update(
-                address="local", include_dashboard=True,
-                dashboard_port=int(dashboard_port),
-                _temp_dir=tempfile.mkdtemp(prefix="agsval_", dir=os.environ.get("RAY_TMP_ROOT", "/tmp")),
-            )
-        ray_num_cpus = OmegaConf.select(config, "ray_init.num_cpus", default=None)
-        if ray_num_cpus is not None:
-            ray_init_kwargs["num_cpus"] = ray_num_cpus
+        address = os.environ.get("RAY_ADDRESS")
+        if address and address != "local":
+            ray_init_kwargs["address"] = address
+        else:
+            dashboard_port = os.environ.get("RAY_DASHBOARD_PORT")
+            if dashboard_port:
+                ray_init_kwargs.update(
+                    address="local", include_dashboard=True,
+                    dashboard_port=int(dashboard_port),
+                    _temp_dir=tempfile.mkdtemp(prefix="zestval_", dir=os.environ.get("RAY_TMP_ROOT", "/tmp")),
+                )
+            ray_num_cpus = OmegaConf.select(config, "ray_init.num_cpus", default=None)
+            if ray_num_cpus is not None:
+                ray_init_kwargs["num_cpus"] = ray_num_cpus
         ray.init(**ray_init_kwargs)
 
+    # The driver collects the controller's per-example logs from its local disk.
+    runner_options = {"scheduling_strategy": NodeAffinitySchedulingStrategy(
+        node_id=ray.get_runtime_context().get_node_id(), soft=False,
+    )}
     if (
         is_cuda_available
         and config.trainer.get("profile_steps") is not None
         and len(config.trainer.get("profile_steps", [])) > 0
     ):
         nsight_options = OmegaConf.to_container(config.trainer.controller_nsight_options)
-        runner = SolverOnlyTaskRunner.options(runtime_env={"nsight": nsight_options}).remote()
-    else:
-        runner = SolverOnlyTaskRunner.remote()
+        runner_options["runtime_env"] = {"nsight": nsight_options}
+    runner = SolverOnlyTaskRunner.options(**runner_options).remote()
 
     ray.get(runner.run.remote(config))
 

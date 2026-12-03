@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-export EXPERIMENT_NAME="${EXPERIMENT_NAME:-ago-qwen2.5-7b-base-to-qwen2.5-7b-base}"
+export EXPERIMENT_NAME="${EXPERIMENT_NAME:-ago-qwen2.5-7b-freeze-proposer}"
 
 export PROPOSER_BASE_MODEL="${PROPOSER_BASE_MODEL:-/nfs/ofs-llm-ssd/models/Qwen/Qwen2.5-7B-Instruct}"
 export PROPOSER_TOKENIZER_PATH="${PROPOSER_TOKENIZER_PATH:-$PROPOSER_BASE_MODEL}"

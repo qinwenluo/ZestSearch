@@ -1,7 +1,7 @@
 [project]
 name = "agonew"
 version = "0.1.0"
-description = "Add your description here"
+description = "ZEST-Search training and evaluation for tool-efficient search agents"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

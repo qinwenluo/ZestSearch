@@ -68,3 +68,61 @@ class SolverToolRewardTests(unittest.TestCase):
         del self.batch.non_tensor_batch["uid"]
         with self.assertRaisesRegex(ValueError, "solver uid"):
             self.reward(self.batch)
+
+
+class TrainRayInitializationTests(unittest.TestCase):
+    def test_resources_are_configured_only_for_local_startup(self):
+        for address in (None, "local", "auto", "10.0.0.1:6379"):
+            with self.subTest(address=address):
+                ray = MagicMock()
+                ray.is_initialized.return_value = False
+                run = load_entrypoint_definition(
+                    "run_ago", os=os, ray=ray, TaskRunner=MagicMock(), is_cuda_available=False,
+                    get_ppo_ray_runtime_env=lambda: {},
+                )
+                ray_config = MagicMock(num_cpus=4)
+                ray_config.get.return_value = None
+                env = {"RAY_ADDRESS": address} if address else {}
+                with patch.dict(os.environ, env, clear=True):
+                    run(SimpleNamespace(ray_init=ray_config))
+                expected = {"runtime_env": {"env_vars": {"SWANLAB_MODE": "offline"}}}
+                if address in (None, "local"):
+                    expected["num_cpus"] = 4
+                else:
+                    expected["address"] = address
+                ray.init.assert_called_once_with(**expected)
+
+
+class ValidationRayInitializationTests(unittest.TestCase):
+    def test_validation_log_writer_is_on_driver_node_with_local_or_cluster_ray(self):
+        for address in (None, "10.0.0.1:6379"):
+            with self.subTest(address=address), tempfile.TemporaryDirectory() as temp_dir:
+                ray, runner, affinity = MagicMock(), MagicMock(), MagicMock()
+                ray.is_initialized.return_value = False
+                ray.get_runtime_context.return_value.get_node_id.return_value = "driver-node"
+                main = load_entrypoint_definition(
+                    "main", "val_only/main_solver_val.py", os=os, tempfile=tempfile, ray=ray,
+                    NodeAffinitySchedulingStrategy=affinity, SolverOnlyTaskRunner=runner,
+                    is_cuda_available=False, OmegaConf=OmegaConf, get_ppo_ray_runtime_env=lambda: {},
+                )
+                env = {"RAY_DASHBOARD_PORT": "29153", "RAY_TMP_ROOT": temp_dir}
+                if address:
+                    env["RAY_ADDRESS"] = address
+                with patch.dict(os.environ, env, clear=True):
+                    main(OmegaConf.create({"ray_init": {"num_cpus": 4}, "trainer": {}}))
+                options = ray.init.call_args.kwargs
+                if address:
+                    self.assertEqual(set(options), {"address", "runtime_env"})
+                    self.assertEqual(options["address"], address)
+                else:
+                    self.assertEqual(options["address"], "local")
+                    self.assertEqual(options["dashboard_port"], 29153)
+                    self.assertEqual(options["num_cpus"], 4)
+                    self.assertTrue(Path(options["_temp_dir"]).is_dir())
+                affinity.assert_called_once_with(node_id="driver-node", soft=False)
+                runner.options.assert_called_once_with(scheduling_strategy=affinity.return_value)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

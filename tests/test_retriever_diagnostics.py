@@ -15,7 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 HEALTH = ROOT / "scripts/retriever_health.sh"
-LAUNCHER = ROOT / "scripts/llama3-8b-to-qwen25-7b-base.sh"
+LAUNCHER = ROOT / "scripts/train.sh"
 SERVER = ROOT / "tools/search/retrieval_server.py"
 
 
@@ -24,7 +24,7 @@ def local_http(status, body=b'{"result": []}'):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            self.send_response(status)
+            self.send_response(status() if callable(status) else status)
             self.end_headers()
             self.wfile.write(body)
 
@@ -140,36 +140,19 @@ exit "$status"
 
 
 class LauncherDiagnosticsTests(unittest.TestCase):
-    def test_error_in_sourced_file_reports_original_file_line_and_command(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            binaries = root / "bin"
-            binaries.mkdir()
-            sudo = binaries / "sudo"
-            sudo.write_text("#!/bin/bash\nexit 0\n")
-            sudo.chmod(0o755)
-            init = root / "broken_conda.sh"
-            init.write_text("# injected source failure\nfalse\n")
-            env = {**os.environ, "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
-                   "SKIP_OFS_MOUNT": "1", "DRY_RUN": "0", "DISTRIBUTED_NODE_COUNT": "1",
-                   "DISTRIBUTED_NODE_RANK": "0", "RESOURCE_NUM_GPU": "8",
-                   "CONDA_INIT_FILE": str(init), "RUN_LOG_DIR": str(root / "logs")}
-            result = subprocess.run(["bash", str(LAUNCHER)], env=env, text=True,
-                                    capture_output=True, timeout=5)
-            logs = (root / "logs/launcher.log").read_text()
-            self.assertEqual(result.returncode, 1)
-            self.assertIn(f"[ERROR] {init}:2: exit=1", logs)
-            self.assertIn("[ERROR] command: false", logs)
-            self.assertIn(f"called from {LAUNCHER}:", logs)
-
-    def test_validation_failure_has_location(self):
-        env = {**os.environ, "DRY_RUN": "1", "DISTRIBUTED_NODE_COUNT": "0",
-               "DISTRIBUTED_NODE_RANK": "0"}
-        result = subprocess.run(["bash", str(LAUNCHER)], env=env, text=True,
-                                capture_output=True, timeout=5)
+    def test_invalid_scheduler_topology_reports_error_before_launch(self):
+        env = {**os.environ, "DRY_RUN": "1", "DISTRIBUTED_NODE_COUNT": "0", "DISTRIBUTED_NODE_RANK": "0"}
+        result = subprocess.run(["bash", str(LAUNCHER)], env=env, text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 2)
-        self.assertIn(f"[ERROR] {LAUNCHER}:", result.stderr)
-        self.assertIn("validation: Invalid scheduler node count/rank", result.stderr)
+        self.assertIn("Invalid scheduler node count/rank", result.stderr)
+
+    def test_loopback_retriever_is_rejected_for_multinode(self):
+        env = {**os.environ, "DRY_RUN": "1", "DISTRIBUTED_NODE_COUNT": "2", "DISTRIBUTED_NODE_RANK": "0",
+               "DISTRIBUTED_MASTER_HOSTS": "10.0.0.1", "RETRIEVER_URL": "http://127.0.0.1:1234/retrieve",
+               "CUDA_VISIBLE_DEVICES": "0,1,2,3"}
+        result = subprocess.run(["bash", str(LAUNCHER)], env=env, text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("RETRIEVER_URL must be reachable", result.stderr)
 
 
 class RetrieverStartupDiagnosticsTests(unittest.TestCase):

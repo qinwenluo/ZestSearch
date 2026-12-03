@@ -223,13 +223,6 @@ proposer_multihop:
   solver_validation:
     enable: false
 
-qa_generation_only:
-  enable: false
-  max_steps: 1
-  target_qa_pairs: null
-  allow_fallback: false
-  output_dir: null
-
 proposer_algorithm:  # the RL algorithm for updating proposer
   gamma: 1.0
   lam: 1.0

@@ -1,224 +1,129 @@
-"""Exercise both original-style head/worker branches using command substitutes.
-
-No Ray cluster, retriever, model or optimizer is started by these checks.
-"""
-
-import ast
+"""Launcher contracts and a two-rank CPU exercise with subprocess substitutes for Ray/GPU jobs."""
+import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
+import shlex
+import socket
 import subprocess
 import sys
 import tempfile
 import unittest
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = (
-    (ROOT, "llama3-8b-to-qwen25-7b-base.sh", 30271, False),
-    (ROOT.with_name("AGS1024_answer_retrieval"), "7B-answer-retrieval.sh", 30563, True),
-)
+TRAIN = ["bash", str(ROOT / "scripts/7B-freeze-proposer.sh")]
+EVAL = ["bash", str(ROOT / "val_only/validate_solver_only.sh")]
 
 
-class DistributedLaunchTests(unittest.TestCase):
-    def test_platform_two_node_dry_runs_select_head_and_worker(self):
-        for project, name, port, direct in SCRIPTS:
-            for gpus in (4, 8):
-                for rank in (0, 1):
-                    with self.subTest(script=name, gpus=gpus, rank=rank):
-                        env = {**os.environ, "DRY_RUN": "1", "RESOURCE_NUM_GPU": str(gpus),
-                               "CUDA_VISIBLE_DEVICES": ",".join(map(str, range(gpus))),
-                               "DISTRIBUTED_NODE_COUNT": "2", "DISTRIBUTED_NODE_RANK": str(rank),
-                               "DISTRIBUTED_MASTER_HOSTS": "10.0.0.1"}
-                        result = subprocess.run(["bash", str(project / "scripts" / name)],
-                                                cwd="/tmp", env=env, text=True, capture_output=True)
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertNotIn("server_tasks.ray_entry", result.stdout)
-                        if rank == 0:
-                            self.assertIn(f"ray start --head --port={port}", result.stdout)
-                            self.assertIn("trainer.nnodes=2", result.stdout)
-                            self.assertIn(f"trainer.n_gpus_per_node={gpus}", result.stdout)
-                            retriever_url = "http://10.0.0.1:30517/retrieve" if direct else "http://127.0.0.1:8313/retrieve"
-                            self.assertIn(f"retriever.url={retriever_url}", result.stdout)
-                            self.assertEqual("context_mode=answer_retrieval" in result.stdout, direct)
-                        else:
-                            self.assertIn(f"ray start --address=10.0.0.1:{port}", result.stdout)
-                            self.assertNotIn("ray job submit", result.stdout)
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
-    def test_real_shell_control_flow_submits_training_only_on_head(self):
-        for project, name, port, direct in SCRIPTS:
-            for rank, listening in ((0, False), (0, True), (1, False)):
-                with self.subTest(script=name, rank=rank, listening=listening), tempfile.TemporaryDirectory() as temporary:
-                    root = Path(temporary)
-                    scripts = root / "scripts"
-                    scripts.mkdir()
-                    shutil.copy2(project / "scripts" / name, scripts / name)
-                    shutil.copy2(project / "scripts/retriever_health.sh", scripts / "retriever_health.sh")
-                    for folder in ("data", "proposer", "solver", "bin"):
-                        (root / folder).mkdir()
-                    for data in ("train.parquet", "nq_test.parquet", "train.json"):
-                        (root / "data" / data).touch()
-                    init = root / "conda.sh"
-                    init.write_text('conda() { if [ "$1" = activate ]; then export CONDA_DEFAULT_ENV="$2"; fi; return 0; }\n')
-                    trace = root / "ray_calls.jsonl"
-                    ray = root / "bin/ray"
-                    ray.write_text(f"#!{sys.executable}\n" +
-                        "import json, os, sys\n"
-                        "with open(os.environ['TEST_RAY_TRACE'], 'a') as stream:\n"
-                        "    stream.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-                        "if sys.argv[1:3] == ['list', 'nodes']:\n"
-                        "    print('ALIVE\\nALIVE')\n")
-                    ray.chmod(0o755)
-                    retriever_trace = root / "retriever.json"
-                    curl_trace = root / "curl.jsonl"
-                    python = root / "bin/python"
-                    python.write_text(f"#!{sys.executable}\n" +
-                        "import json, os, sys\n"
-                        "print('retriever stdout', flush=True)\n"
-                        "print('retriever stderr', file=sys.stderr, flush=True)\n"
-                        "with open(os.environ['TEST_RETRIEVER_TRACE'], 'w') as stream:\n"
-                        "    json.dump({'argv': sys.argv[1:], 'gpus': os.environ.get('CUDA_VISIBLE_DEVICES'),\n"
-                        "               'conda': os.environ.get('CONDA_DEFAULT_ENV')}, stream)\n")
-                    python.chmod(0o755)
-                    curl = root / "bin/curl"
-                    curl.write_text(f"#!{sys.executable}\n" +
-                        "import json, os, sys, time\n"
-                        "if os.environ['TEST_WAIT_RETRIEVER'] == '1':\n"
-                        "    deadline = time.monotonic() + 2\n"
-                        "    while not os.path.exists(os.environ['TEST_RETRIEVER_TRACE']):\n"
-                        "        if time.monotonic() >= deadline: sys.exit(1)\n"
-                        "        time.sleep(0.01)\n"
-                        "with open(os.environ['TEST_CURL_TRACE'], 'a') as stream:\n"
-                        "    stream.write(json.dumps(sys.argv[1:]) + '\\n')\n")
-                    curl.chmod(0o755)
-                    ss = root / "bin/ss"
-                    ss.write_text('#!/bin/bash\nif [ "$TEST_RETRIEVER_LISTENING" = 1 ]; then\n'
-                                  '    echo "LISTEN 0 128 0.0.0.0:8313 0.0.0.0:*"\nfi\n')
-                    ss.chmod(0o755)
-                    pgrep = root / "bin/pgrep"
-                    pgrep.write_text("#!/bin/bash\nexit 1\n")
-                    pgrep.chmod(0o755)
-                    for command in ("python3", "swanlab", "pip", "sleep", "sudo"):
-                        stub = root / "bin" / command
-                        stub.write_text("#!/bin/bash\nexit 0\n")
-                        stub.chmod(0o755)
-                    env = {**os.environ, "PATH": str(root / "bin") + os.pathsep + os.environ["PATH"],
-                           "TEST_RAY_TRACE": str(trace), "DRY_RUN": "false", "SKIP_OFS_MOUNT": "1",
-                           "TEST_RETRIEVER_TRACE": str(retriever_trace), "TEST_CURL_TRACE": str(curl_trace),
-                           "TEST_RETRIEVER_LISTENING": str(int(listening)),
-                           "TEST_WAIT_RETRIEVER": str(int(not direct and rank == 0 and not listening)),
-                           "CONDA_INIT_FILE": str(init),
-                           "CUDA_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7" if direct else "4,5,6,7",
-                           "RESOURCE_NUM_GPU": "8", "DISTRIBUTED_NODE_COUNT": "2",
-                           "DISTRIBUTED_NODE_RANK": str(rank), "DISTRIBUTED_MASTER_HOSTS": "10.0.0.1",
-                           "DATA_DIR": str(root / "data"), "PROPOSER_BASE_MODEL": str(root / "proposer"),
-                           "SOLVER_BASE_MODEL": str(root / "solver"), "CHECKPOINT_DIR": str(root / "checkpoints"),
-                           "RUN_LOG_DIR": str(root / "logs"), "INSTALL_FLASH_ATTN": "0"}
-                    result = subprocess.run(["bash", str(scripts / name)], cwd="/tmp", env=env,
-                                            text=True, capture_output=True, timeout=20)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    calls = [json.loads(line) for line in trace.read_text().splitlines()]
-                    self.assertEqual(calls[0], ["stop"])
-                    submissions = [call for call in calls if call[:2] == ["job", "submit"]]
-                    if rank == 0:
-                        self.assertIn("--head", calls[1])
-                        self.assertIn(f"--port={port}", calls[1])
-                        self.assertIn(["list", "nodes"], calls)
-                        self.assertEqual(len(submissions), 1)
-                        self.assertIn("main_ago", submissions[0])
-                        self.assertIn("trainer.nnodes=2", submissions[0])
-                        self.assertIn("trainer.solver_audit.save_freq=1", submissions[0])
-                        self.assertEqual("proposer_multihop.context_mode=answer_retrieval" in submissions[0], direct)
-                        if not direct:
-                            health_calls = [json.loads(line) for line in curl_trace.read_text().splitlines()]
-                            self.assertEqual(len(health_calls), 1)
-                            self.assertEqual(health_calls[0][-1], "http://127.0.0.1:8313/retrieve")
-                            if listening:
-                                self.assertFalse(retriever_trace.exists())
-                                self.assertIn("already listening, skip starting retriever", result.stdout)
-                            else:
-                                retrieval = json.loads(retriever_trace.read_text())
-                                self.assertEqual(retrieval["conda"], "retriever")
-                                self.assertEqual(retrieval["gpus"], "0,1,2,3,4,5,6,7")
-                                self.assertEqual(retrieval["argv"], [
-                                    "tools/search/retrieval_server.py",
-                                    "--index_path", "/nfs/ofs-llm-ssd/user/luoqinwen/AGO_retriever/scripts/peterjin/debug_cache/e5_Flat.index",
-                                    "--corpus_path", "/nfs/ofs-llm-ssd/user/luoqinwen/AGO_retriever/scripts/peterjin/debug_cache/wiki-18.jsonl",
-                                    "--topk", "3", "--retriever_name", "e5",
-                                    "--retriever_model", "/nfs/ofs-llm-ssd/user/luoqinwen/AGO_retriever/models/retriever/intfloat/e5-base-v2",
-                                    "--host", "0.0.0.0", "--port", "8313", "--faiss_gpu",
-                                ])
-                                self.assertEqual((root / "logs/retriever.log").read_text(),
-                                                 "retriever stdout\nretriever stderr\n")
-                                self.assertNotIn("retriever stdout", result.stdout)
+
+class LaunchTests(unittest.TestCase):
+    def test_dry_runs_for_local_and_cluster(self):
+        for script, module in [(TRAIN, "main_ago"), (EVAL + ["/models/solver", "/data/val"], "val_only.main_solver_val")]:
+            for count, rank in [(1, 0), (2, 0), (2, 1)]:
+                with self.subTest(module=module, count=count, rank=rank):
+                    env = dict(os.environ, DRY_RUN="1", CUDA_VISIBLE_DEVICES="0,1,2,3", DISTRIBUTED_NODE_COUNT=str(count),
+                               DISTRIBUTED_NODE_RANK=str(rank), DISTRIBUTED_MASTER_HOSTS="head.cluster")
+                    result = subprocess.run(script, cwd="/tmp", env=env, capture_output=True, text=True, check=True)
+                    if rank:
+                        self.assertIn("ray start --address=head.cluster:", result.stdout)
+                        self.assertNotIn("python3 -m", result.stdout)
+                        continue
+                    args = shlex.split(result.stdout.splitlines()[-1])
+                    self.assertEqual(args[:3], ["python3", "-m", module])
+                    self.assertIn(f"trainer.nnodes={count}", args)
+                    self.assertIn("trainer.n_gpus_per_node=4", args)
+                    self.assertTrue(any(arg.startswith("retriever.url=http://head.cluster:") for arg in args))
+                    if module == "main_ago":
+                        self.assertIn("+experiment=zest_train", args)
+                        self.assertIn("apo_compat.schedule.freeze_proposer_steps=400", args)
                     else:
-                        self.assertEqual(calls[1], ["start", f"--address=10.0.0.1:{port}"])
-                        self.assertFalse(submissions)
-                        self.assertFalse(retriever_trace.exists())
-                        self.assertFalse(curl_trace.exists())
+                        self.assertIn("data.val_files=/data/val", args)
 
+    def test_refuses_invalid_rank_or_unreachable_head_before_launch(self):
+        for host, rank in [("localhost", "1"), ("head.cluster", "2")]:
+            env = dict(os.environ, DRY_RUN="1", DISTRIBUTED_NODE_COUNT="2", DISTRIBUTED_NODE_RANK=rank,
+                       DISTRIBUTED_MASTER_HOSTS=host)
+            result = subprocess.run(TRAIN, cwd="/tmp", env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(b"python3 -m", result.stdout)
 
-class OriginalValidationEntryTests(unittest.TestCase):
-    def test_validation_keeps_original_python_entrypoint_and_exports_its_port(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            for folder in ("val_only", "scripts", "bin", "model"):
-                (root / folder).mkdir()
-            entry = root / "val_only/validate_solver_only.sh"
-            shutil.copy2(ROOT / "val_only/validate_solver_only.sh", entry)
-            shutil.copy2(ROOT / "scripts/retriever_health.sh", root / "scripts/retriever_health.sh")
-            data = root / "test.parquet"
-            data.touch()
-            init = root / "conda.sh"
-            init.write_text("conda() { return 0; }\n")
-            trace = root / "python.json"
-            python = root / "bin/python3"
-            python.write_text(f"#!{sys.executable}\n" +
-                "import json, os, sys\n"
-                "with open(os.environ['TEST_PYTHON_TRACE'], 'w') as stream:\n"
-                "    json.dump({'argv': sys.argv[1:], 'port': os.environ.get('RAY_DASHBOARD_PORT')}, stream)\n")
-            python.chmod(0o755)
-            sudo = root / "bin/sudo"
-            sudo.write_text("#!/bin/bash\nexit 0\n")
-            sudo.chmod(0o755)
-            env = {**os.environ, "PATH": str(root / "bin") + os.pathsep + os.environ["PATH"],
-                   "TEST_PYTHON_TRACE": str(trace), "CONDA_INIT_SCRIPT": str(init),
-                   "START_RETRIEVER": "false", "INSTALL_FLASH_ATTN": "false", "SKIP_OFS_MOUNT": "1",
-                   "CUDA_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7", "RAY_DASHBOARD_PORT": "28927",
-                   "SOLVER_TOKENIZER_PATH": str(root / "model"), "TEST_LOG_DIR": str(root / "logs")}
-            result = subprocess.run(["bash", str(entry), str(root / "model"), str(data)],
-                                    cwd="/tmp", env=env, text=True, capture_output=True, timeout=20)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            call = json.loads(trace.read_text())
-            self.assertEqual(call["argv"][:2], ["-m", "val_only.main_solver_val"])
-            self.assertEqual(call["port"], "28927")
-            self.assertIn("trainer.nnodes=1", call["argv"])
-
-    def test_original_validation_initializes_requested_ray_port(self):
-        from omegaconf import OmegaConf
-        import tempfile as tempfile_module
-        source = ROOT / "val_only/main_solver_val.py"
-        tree = ast.parse(source.read_text())
-        main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
-        main.decorator_list = []
-        ray = SimpleNamespace(is_initialized=lambda: False, init=Mock(), get=Mock())
-        runner = SimpleNamespace(run=SimpleNamespace(remote=Mock(return_value="validation-ref")))
-        namespace = {"os": os, "tempfile": tempfile_module, "OmegaConf": OmegaConf, "ray": ray,
-                     "get_ppo_ray_runtime_env": lambda: {}, "is_cuda_available": False,
-                     "SolverOnlyTaskRunner": SimpleNamespace(remote=lambda: runner)}
-        exec(compile(ast.Module(body=[main], type_ignores=[]), str(source), "exec"), namespace)
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"RAY_DASHBOARD_PORT": "29153", "RAY_TMP_ROOT": temporary}):
-            namespace["main"](OmegaConf.create({"trainer": {}, "ray_init": {"num_cpus": 4}}))
-            kwargs = ray.init.call_args.kwargs
-            self.assertEqual(kwargs["dashboard_port"], 29153)
-            self.assertEqual(kwargs["num_cpus"], 4)
-            self.assertEqual(kwargs["address"], "local")
-            self.assertTrue(Path(kwargs["_temp_dir"]).is_dir())
-            ray.get.assert_called_once_with("validation-ref")
-
-
-if __name__ == "__main__":
-    unittest.main()
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "multi-node lifecycle uses torch.distributed.TCPStore")
+    def test_two_ranks_return_same_driver_status_and_stop_owned_processes(self):
+        for mode, code in [("train", 0), ("eval", 17), ("head-failure", 1)]:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for file in ["train.parquet", "nq_test.parquet", "train.json"]:
+                    (root / file).touch()
+                # A real TCPStore coordinates the two shell processes. These substitutes
+                # stand in only for the Ray cluster and the expensive model entrypoints.
+                (root / "ray.py").write_text(
+                    "import os\nfrom pathlib import Path\n"
+                    "def init(address): pass\ndef shutdown(): pass\n"
+                    "def nodes():\n    return [{'Alive':True,'Resources':{'GPU':4}}] * "
+                    "(1 + (Path(os.environ['TRACE'])/'worker.pid').exists())\n"
+                )
+                (root / "ray").write_text(f"#!{sys.executable}\n" + """
+import os, socket, sys, time
+from pathlib import Path
+head = '--head' in sys.argv
+trace = Path(os.environ['TRACE'])
+assert '--min-worker-port=0' in sys.argv and '--max-worker-port=0' in sys.argv
+if head and os.environ["FAIL_HEAD"] == "1":
+    print("Injected Ray startup failure", flush=True)
+    sys.exit(11)
+if head:
+    port = int(next(a.split('=')[1] for a in sys.argv if a.startswith('--port=')))
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', port))
+    listener.listen()
+(trace / ('head.pid' if head else 'worker.pid')).write_text(str(os.getpid()))
+while True: time.sleep(1)
+""")
+                (root / "python3").write_text(f"#!{sys.executable}\n" + """
+import json, os, sys
+from pathlib import Path
+if sys.argv[1:2] == ['-m']:
+    with (Path(os.environ['TRACE']) / 'driver.jsonl').open('a') as handle:
+        print(json.dumps([sys.argv[2:], os.environ['RAY_ADDRESS'], os.environ['DISTRIBUTED_NODE_RANK']]), file=handle)
+    sys.exit(int(os.environ['TEST_STATUS']))
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+""")
+                for name in ["python3", "ray"]:
+                    (root / name).chmod(0o755)
+                head_port = free_port()
+                sync_port = free_port()
+                env = dict(os.environ, TRACE=tmp, TEST_STATUS=str(code), FAIL_HEAD=str(int(mode == "head-failure")), PATH=tmp + ":" + os.environ["PATH"],
+                           PYTHONPATH=tmp, DISTRIBUTED_NODE_COUNT="2", DISTRIBUTED_MASTER_HOSTS="localhost.",
+                           CUDA_VISIBLE_DEVICES="0,1,2,3", DATA_DIR=tmp, RUN_LOG_DIR=tmp,
+                           RAY_HEAD_PORT=str(head_port), ZEST_SYNC_PORT=str(sync_port), RAY_HEAD_WAIT_TIMEOUT="1800",
+                           DRY_RUN="0", START_RETRIEVER="false", TEST_LOG_DIR=tmp)
+                script = TRAIN if mode == "train" else EVAL + [tmp, str(root / "nq_test.parquet")]
+                processes = [subprocess.Popen(script, env=dict(env, DISTRIBUTED_NODE_RANK=str(rank)),
+                                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for rank in [1, 0]]
+                try:
+                    for process in processes:
+                        out, _ = process.communicate(timeout=25)
+                        self.assertEqual(process.returncode, code, out)
+                finally:
+                    for process in processes:
+                        if process.poll() is None:
+                            process.kill()
+                        process.wait()
+                if mode == "head-failure":
+                    self.assertFalse((root / "driver.jsonl").exists())
+                    self.assertFalse((root / "worker.pid").exists())
+                    continue
+                rows = (root / "driver.jsonl").read_text().splitlines()
+                self.assertEqual(len(rows), 1)
+                args, address, rank = json.loads(rows[0])
+                self.assertIn("trainer.nnodes=2", args)
+                self.assertEqual((address, rank), (f"localhost.:{head_port}", "0"))
+                for name in ["head.pid", "worker.pid"]:
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(int((root / name).read_text()), 0)
