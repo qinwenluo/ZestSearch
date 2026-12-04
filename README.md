@@ -4,7 +4,7 @@
 
 Qin-Wen Luo, Sheng Ren, Xiang Chen, Rui Liu, Jun Fang, Naiqiang Tan, Jun Wang, Hua Chai, and Sheng-Jun Huang
 
-[Paper (arXiv)](https://arxiv.org/abs/2610.39682) · [Model checkpoints (ModelScope)](https://www.modelscope.cn/models/Zzzzzzlqw/ZEST-Search-models) · [Evaluate a checkpoint](#evaluate-a-checkpoint) · [Train from base models](#train-from-base-models) · [Citation](#citation)
+[Paper (arXiv)](https://arxiv.org/abs/2610.39682) · [Hugging Face models](https://huggingface.co/Qwenzzzz/ZEST-Search-models) · [Model checkpoints (ModelScope)](https://www.modelscope.cn/models/Zzzzzzlqw/ZEST-Search-models) · [Evaluate a checkpoint](#evaluate-a-checkpoint) · [Train from base models](#train-from-base-models) · [Citation](#citation)
 
 ZEST-Search trains a language model to decide when to search and when it has enough evidence to answer. Training starts with unlabeled reference questions. A **proposer** chooses a target answer. A retriever supplies supporting passages, and the proposer writes a question from the resulting evidence path. A **solver** attempts that question several times. Its success rate gives the proposer feedback on difficulty, while each correct solver trajectory earns a higher reward when it uses fewer searches.
 
@@ -88,6 +88,12 @@ snapshot_download(
     local_dir="models/zest-search",
 )
 PY
+```
+
+To download the same checkpoint from Hugging Face with the Hub CLI:
+
+```bash
+hf download Qwenzzzz/ZEST-Search-models --include "$CHECKPOINT/*" --local-dir models/zest-search
 ```
 
 With the retriever configured, pass the local model directory and evaluation data to the launcher. A dry run prints the resolved command. Remove `DRY_RUN=true` to load the model and evaluate it.
