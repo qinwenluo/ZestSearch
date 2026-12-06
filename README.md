@@ -48,22 +48,21 @@ export RETRIEVER_MODEL_PATH=intfloat/e5-base-v2
 
 ### Prepare data
 
-Set `DATA_DIR` to the directory containing your data. It defaults to `data/` under the repository root. Evaluating a released solver requires only an evaluation Parquet file and the retriever. Training also reads a reference-question pool and a training Parquet file.
+Point `DATA_DIR` to the directory containing the training inputs. It defaults to `data/` under the repository root. Supply your own evaluation Parquet files; you can use separate splits for periodic validation and final testing.
 
-| File | Used by | Contents |
+| Input | Used by | Contents |
 | --- | --- | --- |
-| `test.parquet` | Standalone evaluation | One row per benchmark question. May contain one or more benchmarks. |
-| `train.json` | Proposer | A JSON array of unlabeled questions, e.g. `[{"Question": "Who wrote Pride and Prejudice?"}]`. The paper uses questions from the NQ training split. |
-| `train.parquet` | Training dataloader | Chat-formatted `prompt` column with enough rows for a full batch (128 by default). The proposer draws its reference questions from `train.json`. |
-| `nq_test.parquet` | Periodic validation during training | Evaluation rows in the same format as `test.parquet`. |
+| `DATA_DIR/train.json` | Proposer | A JSON array of unlabeled questions, e.g. `[{"Question": "Who wrote Pride and Prejudice?"}]`. The paper uses questions from the NQ training split. |
+| `DATA_DIR/train.parquet` | Training dataloader | Chat-formatted `prompt` column with enough rows for a full batch (128 by default). The proposer draws its reference questions from `train.json`. |
+| Your validation or test Parquet | Periodic validation or standalone evaluation | One row per question with `prompt`, `data_source`, and `reward_model.ground_truth.target` (accepted answers). |
 
-For evaluation, use `make_prefix_for_solver` to include the search and answer tags in the prompt. A single evaluation row has the following structure. Supported `data_source` values are `nq`, `triviaqa`, `popqa`, `hotpotqa`, `2wikimultihopqa`, `musique`, and `bamboogle`. [Solver prompt](utils/prompt_prefix.py)
+Use `make_prefix_for_solver` to include the search and answer tags in the prompt. Set `data_source` to a short identifier for your dataset (e.g. `my_qa`); examples with the same identifier are scored together using normalized exact match. [Solver prompt](utils/prompt_prefix.py)
 
 ```python
 from utils.prompt_prefix import make_prefix_for_solver
 
 row = {
-    "data_source": "nq",
+    "data_source": "my_qa",
     "prompt": [{"role": "user", "content": make_prefix_for_solver("Who wrote Pride and Prejudice?")}],
     "reward_model": {"ground_truth": {"target": ["Jane Austen"]}},
 }
@@ -75,6 +74,7 @@ The supplied recipe initializes the proposer from `Qwen/Qwen2.5-7B-Instruct` and
 
 ```bash
 export DATA_DIR=/data/zest
+export VAL_FILE=/data/my_qa/validation.parquet
 DRY_RUN=true bash scripts/train.sh
 bash scripts/train.sh
 ```
@@ -94,6 +94,7 @@ export DISTRIBUTED_MASTER_HOSTS=10.0.0.10
 export RESOURCE_NUM_GPU=8
 export START_RETRIEVER=false
 export RETRIEVER_URL=http://10.0.0.10:8013/retrieve
+export VAL_FILE=/data/my_qa/validation.parquet
 bash scripts/train.sh
 ```
 
@@ -126,23 +127,23 @@ hf download Qwenzzzz/ZEST-Search-models --include "$CHECKPOINT/*" --local-dir mo
 With the retriever configured, pass the local model directory and evaluation data to the launcher. A dry run prints the resolved command. Remove `DRY_RUN=true` to load the model and evaluate it.
 
 ```bash
-export DATA_DIR=/data/zest
+export TEST_FILE=/data/my_qa/held_out.parquet
 export MODEL_DIR="$PWD/models/zest-search/$CHECKPOINT"
-DRY_RUN=true bash scripts/eval.sh "$MODEL_DIR" "$DATA_DIR/test.parquet"
-MODEL_NAME=zest-7b bash scripts/eval.sh "$MODEL_DIR" "$DATA_DIR/test.parquet"
+DRY_RUN=true bash scripts/eval.sh "$MODEL_DIR" "$TEST_FILE"
+MODEL_NAME=zest-7b bash scripts/eval.sh "$MODEL_DIR" "$TEST_FILE"
 ```
 
 Evaluation uses deterministic decoding and allows up to three searches. The command above writes the log and `zest-7b.tsv` to `eval_results_solver_only/zest-7b/`. Change `OUTPUT_ROOT` to redirect the results. `macro_avg` averages the evaluation scores over the benchmarks present, and `search_nums_mean_all` gives the mean number of searches per example. Per-benchmark columns include raw normalized EM and protocol-valid correctness, which rejects model-authored `<information>` tags. Standalone evaluation caps each retrieval observation at 800 tokens. Append `data.max_obs_length=1024` to match the cap used by training-time validation. [Evaluation launcher](scripts/eval.sh) · [Evaluation configuration](config/experiment/zest_eval.yaml)
 
 ### Evaluate a training checkpoint
 
-Merge the solver's FSDP shards into a Transformers model directory, then run the same evaluation command. Set `SOLVER_TOKENIZER_PATH` to the solver's original tokenizer directory if the merged checkpoint contains only model weights and configuration.
+Set `TEST_FILE` to your evaluation Parquet as above. Merge the solver's FSDP shards into a Transformers model directory, then run the same evaluation command. Set `SOLVER_TOKENIZER_PATH` to the solver's original tokenizer directory if the merged checkpoint contains only model weights and configuration.
 
 ```bash
 STEP_DIR=checkpoints/zest-qwen2.5-7b/global_step_600
 bash eval_model/merge_checkpoints.sh solver "$STEP_DIR"
 MODEL_NAME=zest-7b-step600 bash scripts/eval.sh \
-    "$STEP_DIR/solver_actor_merged_hf" "$DATA_DIR/test.parquet"
+    "$STEP_DIR/solver_actor_merged_hf" "$TEST_FILE"
 ```
 
 ## Optional LLM judging

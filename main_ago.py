@@ -134,21 +134,8 @@ class RewardManager():
 
             ground_truth = data_item.non_tensor_batch['reward_model']['ground_truth']
 
-            # select rm_score
-            def _select_rm_score_fn(data_source):
-                if data_source in ['nq', 'triviaqa', 'popqa', 'hotpotqa', '2wikimultihopqa', 'musique', 'bamboogle']:
-                    return qa_em.compute_score_em
-                else:
-                    raise NotImplementedError
-            
-            if 'data_source' in data_item.non_tensor_batch:
-                data_source = data_item.non_tensor_batch['data_source']
-            else:
-                data_source = 'nq'
-            compute_score_fn = _select_rm_score_fn(data_source)
-
             raw_correctness_score = float(
-                compute_score_fn(solution_str=sequences_str, ground_truth=ground_truth, format_score=self.format_score)
+                qa_em.compute_score_em(solution_str=sequences_str, ground_truth=ground_truth, format_score=self.format_score)
             )
             correctness_score = raw_correctness_score
             score = correctness_score
@@ -230,6 +217,8 @@ def main(config):
     Args:
         config_dict: Hydra configuration dictionary containing training parameters.
     """
+    if not config.data.val_files:
+        raise ValueError("Set data.val_files to your validation Parquet file or list of files.")
     run_ago(config)
 
 

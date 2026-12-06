@@ -3,6 +3,7 @@ set -euo pipefail
 
 usage() {
     echo "Usage: bash scripts/eval.sh MODEL_DIR [VAL_PARQUET] [HYDRA_OVERRIDE ...]"
+    echo "Supply the test Parquet as VAL_PARQUET or set VAL_FILE."
 }
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
@@ -13,7 +14,15 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 validator="${VALIDATE_SCRIPT:-$repo_root/eval_model/validate_solver_only.sh}"
 model="${1%/}"
 [[ -n "$model" ]] || { usage >&2; exit 2; }
-set -- "$model" "${2:-}" "${@:3}"
+shift
+dataset="${VAL_FILE:-}"
+if (( $# )) && [[ ! "$1" =~ ^[+~]*[a-zA-Z_][a-zA-Z0-9_.]*= || -f "$1" ]]; then
+    dataset="${1:-$dataset}"
+    shift
+fi
+[[ -n "$dataset" ]] || { usage >&2; exit 2; }
+[[ "$dataset" == /* ]] || dataset="$PWD/$dataset"
+set -- "$model" "$dataset" "$@"
 [[ -f "$validator" ]] || { echo "Validation script missing: $validator" >&2; exit 1; }
 # Select the model from the checkpoint argument, including after a training run.
 unset SOLVER_BASE_MODEL
@@ -23,7 +32,6 @@ if [[ "${DRY_RUN:-0}" == 1 || "${DRY_RUN:-0}" == true || "${DISTRIBUTED_NODE_RAN
     exec bash "$validator" "$@"
 fi
 
-dataset="${2:-${VAL_FILE:-${DATA_DIR:-$repo_root/data}/test.parquet}}"
 parent="$(dirname "$model")"
 grandparent="$(basename "$(dirname "$parent")")"
 name="${MODEL_NAME:-}"

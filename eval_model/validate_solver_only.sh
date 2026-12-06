@@ -4,11 +4,22 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$REPO_ROOT/scripts/launch_common.sh"
-[[ $# -ge 1 ]] || fail "Usage: bash eval_model/validate_solver_only.sh MODEL [VAL_PARQUET]"
+[[ $# -ge 1 ]] || fail "Usage: bash eval_model/validate_solver_only.sh MODEL [VAL_PARQUET] [HYDRA_OVERRIDE ...]"
 MODEL_PATH="$1"
 [[ "$MODEL_PATH" == /* ]] || MODEL_PATH="$PWD/$MODEL_PATH"
-VAL_FILE="${2:-${VAL_FILE:-${DATA_DIR:-$REPO_ROOT/data}/test.parquet}}"
+shift
+if (( $# )) && [[ ! "$1" =~ ^[+~]*[a-zA-Z_][a-zA-Z0-9_.]*= || -f "$1" ]]; then
+    VAL_FILE="${1:-${VAL_FILE:-}}"
+    shift
+fi
+[[ -n "${VAL_FILE:-}" ]] || fail "Supply the test Parquet as the second argument or set VAL_FILE."
 [[ "$VAL_FILE" == /* ]] || VAL_FILE="$PWD/$VAL_FILE"
+for override in "$@"; do
+    case "$override" in
+        data.val_files=*|+data.val_files=*|++data.val_files=*|~data.val_files*)
+            fail "Pass the test Parquet as the second argument or via VAL_FILE instead of a data.val_files override." ;;
+    esac
+done
 SOLVER_BASE_MODEL="${SOLVER_BASE_MODEL:-$MODEL_PATH}"
 export SOLVER_TOKENIZER_PATH="${SOLVER_TOKENIZER_PATH:-$SOLVER_BASE_MODEL}"
 export EXPERIMENT_NAME="${EXPERIMENT_NAME:-validate-solver-only-$(basename "$MODEL_PATH")}"
@@ -33,7 +44,6 @@ if ! dry_run && (( DISTRIBUTED_NODE_RANK == 0 )); then
 fi
 eval_args=(
     +experiment=zest_eval
-    "data.val_files=$VAL_FILE"
     "data.val_batch_size=${VAL_BATCH_SIZE:-512}"
     "actor_rollout_ref.rollout.tensor_model_parallel_size=${TENSOR_MODEL_PARALLEL_SIZE}"
     "actor_rollout_ref.rollout.gpu_memory_utilization=${ROLLOUT_GPU_MEMORY_UTILIZATION:-0.6}"
@@ -64,4 +74,4 @@ eval_args=(
     "retriever.url=$RETRIEVER_URL"
     "++retriever.search_cache_size=${VAL_SEARCH_CACHE_SIZE:-4096}"
 )
-run_on_cluster python3 -m eval_model.main_solver_val "${eval_args[@]}" "${@:3}"
+run_on_cluster python3 -m eval_model.main_solver_val "${eval_args[@]}" "$@" "data.val_files=$VAL_FILE"

@@ -79,6 +79,18 @@ class SolverToolRewardTests(unittest.TestCase):
                 for i in range(expected_count):
                     self.assertIn(f"No.{i}:\n \nPrompt: {i}\n", log)
 
+    def test_custom_qa_source_uses_the_same_exact_match(self):
+        original_row = self.batch.__getitem__.side_effect
+        expected = self.reward(self.batch).clone()
+
+        def custom_row(i):
+            item = original_row(i)
+            item.non_tensor_batch["data_source"] = "my_qa"
+            return item
+
+        self.batch.__getitem__.side_effect = custom_row
+        torch.testing.assert_close(self.reward(self.batch), expected)
+
     def test_reused_questions_have_independent_maxima(self):
         scores = self.reward(self.batch)
         np.testing.assert_array_equal(self.batch.non_tensor_batch["max_search_num"], [1, 3, 1, 3])
@@ -120,6 +132,14 @@ class TrainRayInitializationTests(unittest.TestCase):
 
 
 class ValidationRayInitializationTests(unittest.TestCase):
+    def test_no_test_dataset_fails_before_ray_initialization(self):
+        ray = MagicMock()
+        main = load_entrypoint_definition("main", "eval_model/main_solver_val.py", ray=ray, OmegaConf=OmegaConf)
+        for empty in (None, "", []):
+            with self.subTest(empty=empty), self.assertRaisesRegex(ValueError, "data.val_files"):
+                main(OmegaConf.create({"data": {"val_files": empty}}))
+        ray.init.assert_not_called()
+
     def test_validation_log_writer_is_on_driver_node_with_local_or_cluster_ray(self):
         for address in (None, "10.0.0.1:6379"):
             with self.subTest(address=address), tempfile.TemporaryDirectory() as temp_dir:
@@ -135,7 +155,8 @@ class ValidationRayInitializationTests(unittest.TestCase):
                 if address:
                     env["RAY_ADDRESS"] = address
                 with patch.dict(os.environ, env, clear=True):
-                    main(OmegaConf.create({"ray_init": {"num_cpus": 4}, "trainer": {}}))
+                    main(OmegaConf.create({"data": {"val_files": "/inputs/my-evaluation.parquet"},
+                                           "ray_init": {"num_cpus": 4}, "trainer": {}}))
                 options = ray.init.call_args.kwargs
                 if address:
                     self.assertEqual(set(options), {"address", "runtime_env"})

@@ -11,7 +11,7 @@ defaults:
 data:
   tokenizer: null
   train_files: /nfs/ofs-llm-ssd/user/luoqinwen/dataset/data/train.parquet
-  val_files: /nfs/ofs-llm-ssd/user/luoqinwen/dataset/data/nq_test.parquet
+  val_files: null  # Supplied by the caller for validation or standalone evaluation.
   train_data_num: null
   val_data_num: null
   prompt_key: prompt

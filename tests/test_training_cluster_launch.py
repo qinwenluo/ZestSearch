@@ -27,7 +27,8 @@ class LaunchTests(unittest.TestCase):
         for script, module in [(TRAIN, "main_ago"), (EVAL + ["/models/solver", "/data/val"], "eval_model.main_solver_val")]:
             for count, rank in [(1, 0), (2, 0), (2, 1)]:
                 with self.subTest(module=module, count=count, rank=rank):
-                    env = dict(os.environ, DRY_RUN="1", CUDA_VISIBLE_DEVICES="0,1,2,3", DISTRIBUTED_NODE_COUNT=str(count),
+                    env = dict(os.environ, DRY_RUN="1", VAL_FILE="/data/held-out.parquet",
+                               CUDA_VISIBLE_DEVICES="0,1,2,3", DISTRIBUTED_NODE_COUNT=str(count),
                                DISTRIBUTED_NODE_RANK=str(rank), DISTRIBUTED_MASTER_HOSTS="head.cluster")
                     result = subprocess.run(script, cwd="/tmp", env=env, capture_output=True, text=True, check=True)
                     if rank:
@@ -41,8 +42,21 @@ class LaunchTests(unittest.TestCase):
                     self.assertTrue(any(arg.startswith("retriever.url=http://head.cluster:") for arg in args))
                     if module == "main_ago":
                         self.assertIn("+experiment=zest_train", args)
+                        self.assertIn("data.val_files=/data/held-out.parquet", args)
                     else:
                         self.assertIn("data.val_files=/data/val", args)
+
+    def test_training_requires_explicit_validation_data_and_accepts_hydra_lists(self):
+        env = dict(os.environ, DRY_RUN="1", CUDA_VISIBLE_DEVICES="0,1,2,3", VAL_FILE="")
+        missing = subprocess.run(TRAIN, cwd="/tmp", env=env, capture_output=True, text=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("Set VAL_FILE", missing.stderr)
+        self.assertNotIn("python3 -m", missing.stdout)
+
+        override = "data.val_files=[/data/a.parquet,/data/b.parquet]"
+        result = subprocess.run(TRAIN + [override], cwd="/tmp", env=env, capture_output=True,
+                                text=True, check=True)
+        self.assertIn(override, shlex.split(result.stdout.splitlines()[-1]))
 
     def test_refuses_invalid_rank_or_unreachable_head_before_launch(self):
         for host, rank in [("localhost", "1"), ("head.cluster", "2")]:
@@ -57,7 +71,8 @@ class LaunchTests(unittest.TestCase):
         for mode, code in [("train", 0), ("eval", 17), ("head-failure", 1)]:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                for file in ["train.parquet", "nq_test.parquet", "train.json"]:
+                val_file = root / "held-out.parquet"
+                for file in ["train.parquet", val_file.name, "train.json"]:
                     (root / file).touch()
                 # A real TCPStore coordinates the two shell processes. These substitutes
                 # stand in only for the Ray cluster and the expensive model entrypoints.
@@ -99,10 +114,10 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
                 sync_port = free_port()
                 env = dict(os.environ, TRACE=tmp, TEST_STATUS=str(code), FAIL_HEAD=str(int(mode == "head-failure")), PATH=tmp + ":" + os.environ["PATH"],
                            PYTHONPATH=tmp, DISTRIBUTED_NODE_COUNT="2", DISTRIBUTED_MASTER_HOSTS="localhost.",
-                           CUDA_VISIBLE_DEVICES="0,1,2,3", DATA_DIR=tmp, RUN_LOG_DIR=tmp,
+                           CUDA_VISIBLE_DEVICES="0,1,2,3", DATA_DIR=tmp, VAL_FILE=str(val_file), RUN_LOG_DIR=tmp,
                            RAY_HEAD_PORT=str(head_port), ZEST_SYNC_PORT=str(sync_port), RAY_HEAD_WAIT_TIMEOUT="1800",
                            DRY_RUN="0", START_RETRIEVER="false", TEST_LOG_DIR=tmp)
-                script = TRAIN if mode == "train" else EVAL + [tmp, str(root / "nq_test.parquet")]
+                script = TRAIN if mode == "train" else EVAL + [tmp, str(val_file)]
                 processes = [subprocess.Popen(script, env=dict(env, DISTRIBUTED_NODE_RANK=str(rank)),
                                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for rank in [1, 0]]
                 try:

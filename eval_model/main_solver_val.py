@@ -206,6 +206,8 @@ class SolverOnlyTaskRunner:
 
 @hydra.main(config_path="../config", config_name="ago_trainer", version_base=None)
 def main(config):
+    if not OmegaConf.select(config, "data.val_files"):
+        raise ValueError("Set data.val_files to your test Parquet before starting evaluation.")
     if not ray.is_initialized():
         runtime_env = get_ppo_ray_runtime_env()
         runtime_env.setdefault("env_vars", {})
