@@ -10,7 +10,7 @@
   <a href="https://www.modelscope.cn/models/Zzzzzzlqw/ZEST-Search-models"><img src="https://img.shields.io/badge/ModelScope-Models-5366DE?style=for-the-badge&amp;logo=modelscope&amp;logoColor=white&amp;labelColor=2F323A" alt="Download models on ModelScope"></a>
 </p>
 
-<p align="center"><a href="#evaluate-a-checkpoint">Evaluate a checkpoint</a> · <a href="#train-from-base-models">Train from base models</a> · <a href="#citation">Citation</a></p>
+<p align="center"><a href="#train-from-base-models">Train from base models</a> · <a href="#evaluate-a-checkpoint">Evaluate a checkpoint</a></p>
 
 ZEST-Search trains a language model to decide when to search and when it has enough evidence to answer. Training starts with unlabeled reference questions. A **proposer** chooses a target answer. A retriever supplies supporting passages, and the proposer writes a question from the resulting evidence path. A **solver** attempts that question several times. Its success rate gives the proposer feedback on difficulty, while each correct solver trajectory earns a higher reward when it uses fewer searches.
 
@@ -69,6 +69,36 @@ row = {
 }
 ```
 
+## Train from base models
+
+The supplied recipe initializes the proposer from `Qwen/Qwen2.5-7B-Instruct` and the solver from `Qwen/Qwen2.5-7B`. To use local copies, export `PROPOSER_BASE_MODEL` and `SOLVER_BASE_MODEL` with their respective paths. With the data and retriever configured above, run the training launcher on a single node.
+
+```bash
+export DATA_DIR=/data/zest
+DRY_RUN=true bash scripts/train.sh
+bash scripts/train.sh
+```
+
+For each accepted question the solver samples five trajectories, with up to three searches and three retrieved passages per query. If the fraction of protocol-valid correct attempts is $p$, the proposer receives the difficulty reward $4p(1-p)$ and updates with REINFORCE++ with baseline. The solver updates with GRPO. After 20 warm-up steps, a correct, protocol-valid trajectory with $N$ searches earns $1-0.1N/(1+N_{\max})$, where $N_{\max}$ is the largest search count among attempts on the same question. Retrieved tokens provide context and are masked out of the actor loss. [Training configuration](config/experiment/zest_train.yaml) · [Evidence paths](utils/multihop_proposer.py) · [Reward computation](main_ago.py)
+
+The recipe runs for 600 global steps, validates every 50 steps, and saves every 100. The solver can reuse past questions when a batch has too few new ones. If fewer than eight newly generated question groups have both a correct and an incorrect attempt, the trainer skips that update. Override Hydra settings at the end of the command, for example `bash scripts/train.sh trainer.total_training_steps=50`. Logs default to `training_logs/zest-qwen2.5-7b/` and checkpoints to `checkpoints/zest-qwen2.5-7b/`. Set `EXPERIMENT_NAME`, `RUN_LOG_DIR`, or `CHECKPOINT_DIR` to choose other names and locations. [Training loop](trainer/ago_ray_trainer.py)
+
+### Multi-node training
+
+Launch the same command on each node with a distinct zero-based rank, shared model and data paths, and a reachable head address. This example uses eight GPUs per node and an existing retriever on the head. Allow Ray traffic and the synchronization port (`ZEST_SYNC_PORT`, default `RAY_HEAD_PORT + 1`) between nodes.
+
+```bash
+export DISTRIBUTED_NODE_COUNT=2
+export DISTRIBUTED_NODE_RANK=0  # Set to 1 on the second node.
+export DISTRIBUTED_MASTER_HOSTS=10.0.0.10
+export RESOURCE_NUM_GPU=8
+export START_RETRIEVER=false
+export RETRIEVER_URL=http://10.0.0.10:8013/retrieve
+bash scripts/train.sh
+```
+
+Training splits each node's GPUs evenly between proposer and solver. Tensor parallelism defaults to two GPUs per replica. For a two-GPU training node, set `TENSOR_MODEL_PARALLEL_SIZE=1`. Solver-only evaluation supports the same node and rank variables and allocates all selected GPUs to the solver.
+
 ## Evaluate a checkpoint
 
 The ModelScope release groups checkpoints by proposer and solver. Download the solver used in the 7B-Instruct/7B-Base example by selecting its subdirectory. This command uses an isolated ModelScope environment and downloads just that checkpoint. [Model collection](https://www.modelscope.cn/models/Zzzzzzlqw/ZEST-Search-models)
@@ -104,36 +134,6 @@ MODEL_NAME=zest-7b bash scripts/eval.sh "$MODEL_DIR" "$DATA_DIR/test.parquet"
 
 Evaluation uses deterministic decoding and allows up to three searches. The command above writes the log and `zest-7b.tsv` to `eval_results_solver_only/zest-7b/`. Change `OUTPUT_ROOT` to redirect the results. `macro_avg` averages the evaluation scores over the benchmarks present, and `search_nums_mean_all` gives the mean number of searches per example. Per-benchmark columns include raw normalized EM and protocol-valid correctness, which rejects model-authored `<information>` tags. Standalone evaluation caps each retrieval observation at 800 tokens. Append `data.max_obs_length=1024` to match the cap used by training-time validation. [Evaluation launcher](scripts/eval.sh) · [Evaluation configuration](config/experiment/zest_eval.yaml)
 
-## Train from base models
-
-The supplied recipe initializes the proposer from `Qwen/Qwen2.5-7B-Instruct` and the solver from `Qwen/Qwen2.5-7B`. To use local copies, export `PROPOSER_BASE_MODEL` and `SOLVER_BASE_MODEL` with their respective paths. With the data and retriever configured above, run the training launcher on a single node.
-
-```bash
-export DATA_DIR=/data/zest
-DRY_RUN=true bash scripts/train.sh
-bash scripts/train.sh
-```
-
-For each accepted question the solver samples five trajectories, with up to three searches and three retrieved passages per query. If the fraction of protocol-valid correct attempts is $p$, the proposer receives the difficulty reward $4p(1-p)$ and updates with REINFORCE++ with baseline. The solver updates with GRPO. After 20 warm-up steps, a correct, protocol-valid trajectory with $N$ searches earns $1-0.1N/(1+N_{\max})$, where $N_{\max}$ is the largest search count among attempts on the same question. Retrieved tokens provide context and are masked out of the actor loss. [Training configuration](config/experiment/zest_train.yaml) · [Evidence paths](utils/multihop_proposer.py) · [Reward computation](main_ago.py)
-
-The recipe runs for 600 global steps, validates every 50 steps, and saves every 100. The solver can reuse past questions when a batch has too few new ones. If fewer than eight newly generated question groups have both a correct and an incorrect attempt, the trainer skips that update. Override Hydra settings at the end of the command, for example `bash scripts/train.sh trainer.total_training_steps=50`. Logs default to `training_logs/zest-qwen2.5-7b/` and checkpoints to `checkpoints/zest-qwen2.5-7b/`. Set `EXPERIMENT_NAME`, `RUN_LOG_DIR`, or `CHECKPOINT_DIR` to choose other names and locations. [Training loop](trainer/ago_ray_trainer.py)
-
-### Multi-node training
-
-Launch the same command on each node with a distinct zero-based rank, shared model and data paths, and a reachable head address. This example uses eight GPUs per node and an existing retriever on the head. Allow Ray traffic and the synchronization port (`ZEST_SYNC_PORT`, default `RAY_HEAD_PORT + 1`) between nodes.
-
-```bash
-export DISTRIBUTED_NODE_COUNT=2
-export DISTRIBUTED_NODE_RANK=0  # Set to 1 on the second node.
-export DISTRIBUTED_MASTER_HOSTS=10.0.0.10
-export RESOURCE_NUM_GPU=8
-export START_RETRIEVER=false
-export RETRIEVER_URL=http://10.0.0.10:8013/retrieve
-bash scripts/train.sh
-```
-
-Training splits each node's GPUs evenly between proposer and solver. Tensor parallelism defaults to two GPUs per replica. For a two-GPU training node, set `TENSOR_MODEL_PARALLEL_SIZE=1`. Solver-only evaluation supports the same node and rank variables and allocates all selected GPUs to the solver.
-
 ### Evaluate a training checkpoint
 
 Merge the solver's FSDP shards into a Transformers model directory, then run the same evaluation command. Set `SOLVER_TOKENIZER_PATH` to the solver's original tokenizer directory if the merged checkpoint contains only model weights and configuration.
@@ -164,18 +164,4 @@ From the repository root, run the regression suite in an environment with the te
 
 ```bash
 python -m pytest -q tests
-```
-
-## Citation
-
-```bibtex
-@misc{luo2026zestsearch,
-  title         = {Heterogeneous Co-Evolution Learning for Tool-Efficient Search Agents with Zero Labels},
-  author        = {Qin-Wen Luo and Sheng Ren and Xiang Chen and Rui Liu and Jun Fang and Naiqiang Tan and Jun Wang and Hua Chai and Sheng-Jun Huang},
-  year          = {2026},
-  eprint        = {2610.39682},
-  archivePrefix = {arXiv},
-  primaryClass  = {cs.LG},
-  url           = {https://arxiv.org/abs/2610.39682}
-}
 ```
