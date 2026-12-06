@@ -166,3 +166,7 @@ From the repository root, run the regression suite in an environment with the te
 ```bash
 python -m pytest -q tests
 ```
+
+## Acknowledgments
+
+We used [Search-R1](https://github.com/PeterGriffinJin/Search-R1) as a reference for search-augmented rollouts and [Search Self-Play (SSP)](https://github.com/Alibaba-Quark/SSP) as a reference for proposer–solver training. We thank both teams for sharing their code.
