@@ -1,23 +1,20 @@
-# ZEST-Search
+<h1 align="center">ZEST-Search</h1>
 
-**Heterogeneous Co-Evolution Learning for Tool-Efficient Search Agents with Zero Labels**
+<p align="center"><strong>Heterogeneous Co-Evolution Learning for Tool-Efficient Search Agents with Zero Labels</strong></p>
 
-Qin-Wen Luo, Sheng Ren, Xiang Chen, Rui Liu, Jun Fang, Naiqiang Tan, Jun Wang, Hua Chai, and Sheng-Jun Huang
+<p align="center">Qin-Wen Luo, Sheng Ren, Xiang Chen, Rui Liu, Jun Fang, Naiqiang Tan, Jun Wang, Hua Chai, and Sheng-Jun Huang</p>
 
-[Paper (arXiv)](https://arxiv.org/abs/2610.39682) · [Hugging Face models](https://huggingface.co/Qwenzzzz/ZEST-Search-models) · [Model checkpoints (ModelScope)](https://www.modelscope.cn/models/Zzzzzzlqw/ZEST-Search-models) · [Evaluate a checkpoint](#evaluate-a-checkpoint) · [Train from base models](#train-from-base-models) · [Citation](#citation)
+<p align="center">
+  <a href="https://arxiv.org/abs/2610.39682"><img src="https://img.shields.io/badge/arXiv-Paper-B31B1B?style=for-the-badge&amp;logo=arxiv&amp;logoColor=white&amp;labelColor=2F323A" alt="Read the paper on arXiv"></a>
+  <a href="https://huggingface.co/Qwenzzzz/ZEST-Search-models"><img src="https://img.shields.io/badge/Hugging%20Face-Models-FFD21E?style=for-the-badge&amp;logo=huggingface&amp;logoColor=FFD21E&amp;labelColor=2F323A" alt="Download models on Hugging Face"></a>
+  <a href="https://www.modelscope.cn/models/Zzzzzzlqw/ZEST-Search-models"><img src="https://img.shields.io/badge/ModelScope-Models-5366DE?style=for-the-badge&amp;logo=modelscope&amp;logoColor=white&amp;labelColor=2F323A" alt="Download models on ModelScope"></a>
+</p>
+
+<p align="center"><a href="#evaluate-a-checkpoint">Evaluate a checkpoint</a> · <a href="#train-from-base-models">Train from base models</a> · <a href="#citation">Citation</a></p>
 
 ZEST-Search trains a language model to decide when to search and when it has enough evidence to answer. Training starts with unlabeled reference questions. A **proposer** chooses a target answer. A retriever supplies supporting passages, and the proposer writes a question from the resulting evidence path. A **solver** attempts that question several times. Its success rate gives the proposer feedback on difficulty, while each correct solver trajectory earns a higher reward when it uses fewer searches.
 
 ![Figure 1 from the paper, showing how the proposer constructs an evidence-backed question and how solver rollouts supply training rewards.](https://arxiv.org/html/2610.39682v1/AGO_method.png)
-
-## Results
-
-With Qwen2.5-7B-Instruct as the proposer, the paper reports the following results for the Qwen2.5-7B-Base solver. Macro EM is the unweighted mean of normalized exact match across seven benchmarks. Queries is the mean number of parsed search actions per example. [Table 1 in the paper](https://arxiv.org/html/2610.39682v1#Sx3.T1)
-
-| Solver | NQ | TriviaQA | PopQA | HotpotQA | 2Wiki | MuSiQue | Bamboogle | Macro EM (%) ↑ | Queries ↓ |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Before training | 25.8 | 43.3 | 28.3 | 15.8 | 9.2 | 6.4 | 24.1 | 21.8 | 1.59 |
-| ZEST-Search | 40.2 | 64.5 | 43.8 | 36.3 | 35.4 | 12.0 | 35.2 | **38.2** | **1.16** |
 
 ## Setup
 
